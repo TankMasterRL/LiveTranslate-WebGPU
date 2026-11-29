@@ -1,0 +1,263 @@
+// @vitest-environment node
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { CHUNKER_OPTIONS } from '../audio/tuning';
+import type { VadEngineKind } from '../audio/vad';
+import type { AsrEngine } from '../pipeline.svelte';
+import {
+  REPLAY_RESULTS_DIR,
+  createVad,
+  createWhisper,
+  haveSilero,
+  haveWhisper,
+  readRecording,
+  writeReplayArtifacts
+} from './node-support';
+import { composeRecording, type Recording } from './recording';
+import { replayRecording, type ReplayTrace } from './replay';
+import { formatReport, scoreReplay, type ReplayScore } from './score';
+import { encodeWav } from './wav';
+
+// Replays a real Korean recording through the real pipeline and measures what
+// a viewer would get: how much of the speech reaches the recognizer, how well
+// it is recognized, how late each line lands and whether the overlay ever
+// shows it. Built to debug "delayed and missing transcription" — every run
+// leaves a report and the recognizer's input audio in replay-results/
+// (REPLAY_VERBOSE=1 also prints the reports).
+//
+// Nothing here is stored in the repo. The speech is four FLEURS clips
+// (`bun run fetch:speech`, pinned in tests/fixtures/korean-speech.json); the
+// VAD tests need the Silero model (`bun run fetch:models`) and the recognition
+// tests Whisper's q8 weights (`bun run fetch:whisper`, opt-in at 77MB). Each
+// group skips itself when its files are absent.
+//
+// `it.fails` marks a KNOWN DEFECT: the expectation is the behaviour we want,
+// it does not hold today, and the comment says why. When a fix lands the test
+// starts passing, Vitest reports that, and the `.fails` comes off.
+
+const SPEECH_DIR = process.env.SPEECH_FIXTURE_DIR ?? '.model-cache/speech/ko';
+const manifest = JSON.parse(readFileSync('tests/fixtures/korean-speech.json', 'utf8')) as {
+  clips: Array<{
+    id: string;
+    file: string;
+    sha256: string;
+    text: string;
+    speechMs: [number, number];
+  }>;
+};
+const haveSpeech = manifest.clips.every((clip) => existsSync(join(SPEECH_DIR, clip.file)));
+
+/** Speech level of a normally mastered video (-20dBFS RMS). */
+const NORMAL_LEVEL = 0.1;
+/** The same video with the player volume turned down by 20dB. */
+const LOW_VOLUME = 0.1;
+
+/** The four clips as one 62s "video": sentences of 3–21s with pauses between. */
+function koreanRecording(gain = 1): Recording {
+  const clips = manifest.clips.map((clip) => ({
+    id: clip.id,
+    text: clip.text,
+    speechMs: clip.speechMs,
+    samples: readRecording(join(SPEECH_DIR, clip.file)).samples
+  }));
+  const recording = composeRecording(clips, {
+    sampleRate: 16_000,
+    leadInMs: 1000,
+    gapsMs: [1500, 400, 2500],
+    tailMs: 1500,
+    targetRms: NORMAL_LEVEL
+  });
+  return { ...recording, samples: recording.samples.map((sample) => sample * gain) };
+}
+
+/** Stands in for the recognizer where only capture and timing are under test. */
+const stubAsr: AsrEngine = { load: async () => {}, transcribe: async () => ({ text: '(speech)' }) };
+
+interface Run {
+  trace: ReplayTrace;
+  score: ReplayScore;
+}
+
+async function replay(
+  name: string,
+  vadKind: VadEngineKind,
+  asr: AsrEngine,
+  recording = koreanRecording()
+): Promise<Run> {
+  const trace = await replayRecording({
+    audio: recording,
+    asr,
+    ...(await createVad(vadKind)),
+    chunkerOptions: CHUNKER_OPTIONS
+  });
+  const score = scoreReplay(trace, recording.utterances);
+  const report = formatReport(`Korean recording — ${name}`, trace, score);
+  writeReplayArtifacts(`korean-${name.replace(/[^a-z0-9]+/gi, '-')}`, report, trace);
+  if (process.env.REPLAY_VERBOSE) console.log(report);
+  return { trace, score };
+}
+
+/** `id=value` per utterance, for assertion messages that say which line went wrong. */
+const perUtterance = (
+  score: ReplayScore,
+  value: (u: ReplayScore['utterances'][number]) => unknown
+) => score.utterances.map((u) => `${u.id}=${value(u)}`).join(', ');
+
+describe.skipIf(!haveSpeech)('Korean recording replay', () => {
+  beforeAll(() => {
+    // The recording itself, to listen to or to play into the running app.
+    const recording = koreanRecording();
+    mkdirSync(REPLAY_RESULTS_DIR, { recursive: true });
+    writeFileSync(
+      join(REPLAY_RESULTS_DIR, 'korean-recording.wav'),
+      encodeWav(recording.samples, recording.sampleRate)
+    );
+  });
+
+  it('replays the pinned clips', () => {
+    for (const clip of manifest.clips) {
+      const bytes = readFileSync(join(SPEECH_DIR, clip.file));
+      expect(createHash('sha256').update(bytes).digest('hex'), clip.file).toBe(clip.sha256);
+    }
+  });
+
+  describe('capture with the energy VAD (the default)', () => {
+    let normal: Run;
+    let quiet: Run;
+    beforeAll(async () => {
+      normal = await replay('energy VAD', 'energy', stubAsr);
+      quiet = await replay(
+        'energy VAD, low volume',
+        'energy',
+        stubAsr,
+        koreanRecording(LOW_VOLUME)
+      );
+    }, 60_000);
+
+    it('hands every utterance of a normally loud video to the recognizer', () => {
+      const captured = perUtterance(normal.score, (u) => u.capturedFraction.toFixed(2));
+      for (const utterance of normal.score.utterances) {
+        expect(utterance.capturedFraction, captured).toBeGreaterThan(0.85);
+      }
+    });
+
+    // KNOWN DEFECT — missing lines. EnergyVad compares each frame's RMS to a
+    // fixed 0.02, and tab capture records at the player's volume: turn the
+    // video down and most of the speech sits under the threshold for good.
+    it.fails('still hears the video when the player volume is turned down', () => {
+      const captured = perUtterance(quiet.score, (u) => u.capturedFraction.toFixed(2));
+      for (const utterance of quiet.score.utterances) {
+        expect(utterance.capturedFraction, captured).toBeGreaterThan(0.85);
+      }
+    });
+
+    // KNOWN DEFECT — delayed lines. A chunk reaches the recognizer only once
+    // the VAD has heard its closing silence (or the 20s cap), so the first
+    // words of a sentence are as old as the sentence is long before any
+    // recognition time is added: 9s for a 9s sentence.
+    it.fails('subtitles a sentence within 6s of its first word', () => {
+      const lag = perUtterance(normal.score, (u) => `${u.maxLagMs}ms`);
+      for (const utterance of normal.score.utterances) {
+        expect(utterance.maxLagMs, lag).toBeLessThanOrEqual(6000);
+      }
+    });
+  });
+
+  describe.skipIf(!haveSilero)('capture with the Silero VAD', () => {
+    let normal: Run;
+    let quiet: Run;
+    beforeAll(async () => {
+      normal = await replay('Silero VAD', 'silero', stubAsr);
+      quiet = await replay(
+        'Silero VAD, low volume',
+        'silero',
+        stubAsr,
+        koreanRecording(LOW_VOLUME)
+      );
+    }, 120_000);
+
+    it('hands every utterance to the recognizer, at any volume', () => {
+      for (const { score } of [normal, quiet]) {
+        const captured = perUtterance(score, (u) => u.capturedFraction.toFixed(2));
+        for (const utterance of score.utterances) {
+          expect(utterance.capturedFraction, captured).toBeGreaterThan(0.85);
+        }
+      }
+    });
+
+    // KNOWN DEFECT — garbled first words. The chunker starts a chunk at the
+    // frame where the VAD fires and keeps nothing from before it, and
+    // SileroVad answers one frame late, so the first 40–100ms of every
+    // utterance never reach the recognizer. (20ms is the resolution of the
+    // reference spans.)
+    it.fails('keeps the first sound of every utterance', () => {
+      const cut = perUtterance(normal.score, (u) => `${u.onsetLossMs}ms`);
+      for (const utterance of normal.score.utterances) {
+        expect(utterance.onsetLossMs, cut).toBeLessThanOrEqual(20);
+      }
+    });
+
+    // KNOWN DEFECT — delayed lines, and worse here: Silero bridges the short
+    // pauses the energy VAD splits on, so a long sentence runs to the 20s cap.
+    it.fails('subtitles a sentence within 6s of its first word', () => {
+      const lag = perUtterance(normal.score, (u) => `${u.maxLagMs}ms`);
+      for (const utterance of normal.score.utterances) {
+        expect(utterance.maxLagMs, lag).toBeLessThanOrEqual(6000);
+      }
+    });
+  });
+
+  describe.skipIf(!haveWhisper || !haveSilero)('recognition with Whisper', () => {
+    let hinted: Run;
+    let asShipped: Run;
+    let hintedSilero: Run;
+    beforeAll(async () => {
+      hinted = await replay(
+        'Whisper told Korean, energy VAD',
+        'energy',
+        await createWhisper('korean')
+      );
+      asShipped = await replay(
+        'Whisper as the app runs it, energy VAD',
+        'energy',
+        await createWhisper()
+      );
+      hintedSilero = await replay(
+        'Whisper told Korean, Silero VAD',
+        'silero',
+        await createWhisper('korean')
+      );
+    }, 600_000);
+
+    it('transcribes the recording when Whisper is told the speech is Korean', () => {
+      // whisper-base is no Korean specialist: ~0.2 is its level on these clips.
+      expect(hinted.score.cer).toBeLessThan(0.3);
+      const cer = perUtterance(hinted.score, (u) => u.cer.toFixed(2));
+      for (const utterance of hinted.score.utterances) expect(utterance.cer, cer).toBeLessThan(0.5);
+      expect(hinted.trace.error).toBeNull();
+    });
+
+    // KNOWN DEFECT — the transcript is not Korean at all. The app never gives
+    // Whisper a language (createAsrEngine builds WhisperClient without one),
+    // and transformers.js does not auto-detect: it decodes as English ("No
+    // language specified - defaulting to English"). Korean speech comes out
+    // as invented English sentences.
+    it.fails('transcribes the recording the way the app runs Whisper today', () => {
+      expect(asShipped.score.cer).toBeLessThan(0.3);
+    });
+
+    // KNOWN DEFECT — missing lines. Whisper splits a long chunk into timed
+    // segments, each committed as a cue at its true (past) time; only the
+    // last is kept on screen for reading. Someone watching live never sees
+    // the earlier ones — half of a 20s sentence — though the transcript
+    // panel lists them.
+    it.fails('shows every recognized line on the overlay', () => {
+      const shown = perUtterance(hintedSilero.score, (u) => u.shownFraction.toFixed(2));
+      for (const utterance of hintedSilero.score.utterances) {
+        expect(utterance.shownFraction, shown).toBe(1);
+      }
+    });
+  });
+});

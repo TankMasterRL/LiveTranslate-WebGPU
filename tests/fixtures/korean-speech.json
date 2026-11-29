@@ -1,0 +1,35 @@
+{
+  "description": "Korean read speech for the recording-replay tests: the first four clips of the Google FLEURS ko_kr dev split (https://huggingface.co/datasets/google/fleurs, CC BY 4.0). The audio is not stored in this repo — `bun run fetch:speech` downloads it into the gitignored .model-cache/speech/ko/. `speechMs` is where the words start and end inside each clip (read off its loudness envelope; the clips carry up to 2.4s of room tone, clicks and breaths around the speech).",
+  "archivePath": "/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ko_kr/audio/dev.tar.gz",
+  "archivePrefixBytes": 2800000,
+  "clips": [
+    {
+      "id": "carbon-economy",
+      "file": "10030969252796176788.wav",
+      "sha256": "4e661e3d857e1fc982cbdd3642de80e02704144183c50a4913d98f4652dddcc9",
+      "text": "이제 과학적 데이터가 거대한 규모의 이 탄소 경제는 지난 이백만 년 동안 인류의 진화를 도왔던 안정적인 상태에서 생물권을 몰아냈음을 보여줍니다.",
+      "speechMs": [780, 9700]
+    },
+    {
+      "id": "canaan-forest",
+      "file": "10171268745771502507.wav",
+      "sha256": "90f4ab01258b2cc1004c2eb2323d87e9cd22e2ca9997b4b4bd2bea26a1dbb4ce",
+      "text": "가나안에는 큰 숲이 없었기 때문에 나무가 무척 비쌌다.",
+      "speechMs": [760, 3840]
+    },
+    {
+      "id": "egypt-monuments",
+      "file": "10256584584225062541.wav",
+      "sha256": "e056e29675619e6d2aba59cc274453cae78302d5ae510e056cad4aa69df470bd",
+      "text": "고대 신왕국 이집트인들은 조상의 기념비적인 건축물을 보고 경탄했고 이것은 그 당시 기준으로 1000년은 족히 넘은 건축물이었습니다.",
+      "speechMs": [2400, 12680]
+    },
+    {
+      "id": "turkish-city",
+      "file": "10259838494439554052.wav",
+      "sha256": "09a64c22dbafe056a76d5f38cd36722a27a6a0588ceb7cf25b467c6680c23059",
+      "text": "이 도시는 전통적인 터키의 모습보다 지중해 유럽의 분위기를 더 많이 가지고 있지만 넓은 대로, 정면이 유리로 장식된 건물, 현대적인 쇼핑센터들 사이에 띄엄띄엄 전통적인 붉은 기와 지붕과 18세기 시장 그리고 오래된 모스크와 교회들이 있습니다.",
+      "speechMs": [1380, 22220]
+    }
+  ]
+}

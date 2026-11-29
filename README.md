@@ -78,8 +78,9 @@ The whole test suite — `svelte-check`, the Vitest unit/component tests
 (including the real-model Silero ONNX integration test), and the Playwright
 e2e suite — is packaged into a container (`Dockerfile.test`, based on the
 official Playwright image pinned to the `@playwright/test` version in the
-lockfile). The image downloads the Silero model into `.model-cache/` at build
-time, since no model files are stored in the repo:
+lockfile). The image downloads the Silero model and the Korean speech clips of
+the [recording replay](#replaying-a-recording) into `.model-cache/` at build
+time, since no model or audio files are stored in the repo:
 
 ```bash
 bun run test:docker   # docker build -f Dockerfile.test … && docker run --rm --ipc=host …
@@ -203,6 +204,9 @@ WebGPU/Worker/AudioContext wiring is exercised by e2e + manual verification.
 bun run fetch:models  # download Silero into .model-cache/ (gitignored) for the
                       # real-model integration test and the offline e2e test;
                       # both skip themselves when it's absent
+bun run fetch:speech  # download the Korean speech clips of the recording replay
+bun run fetch:whisper # opt-in (~77 MB): Whisper weights, so the replay can run
+                      # real recognition
 bun run test          # Vitest unit + component tests (not `bun test`)
 bun run test:e2e      # Playwright (YouTube API stubbed — no network)
 bun run check         # svelte-check
@@ -213,6 +217,65 @@ bun run screenshot    # regenerate the README screenshot from the built app
 The screenshot above is generated (`scripts/readme-screenshot.mjs` drives the
 built app with the same stubbed YouTube API as the e2e suite) — rerun
 `bun run screenshot` and commit the result whenever the UI's appearance changes.
+
+### Replaying a recording
+
+Subtitles that arrive late, or never, are hard to debug in a live tab. The
+replay harness (`src/lib/replay/`) plays a recording through the real pipeline
+— capture framing, VAD, chunker, Whisper, cue alignment, subtitle track — on a
+simulated media clock, and reports what became of the speech: how much of it
+reached the recognizer, how well it was recognized, how old each line was when
+it was committed, and how long the overlay actually showed it. Whisper runs on
+Node's CPU runtime with the same model and decode call as the browser worker,
+so none of this needs a GPU.
+
+`bun run test` includes a replay of a 62-second Korean recording (four
+[FLEURS](https://huggingface.co/datasets/google/fleurs) clips, CC BY 4.0,
+pinned in `tests/fixtures/korean-speech.json`), with known transcripts and
+utterance timings. Its `it.fails` tests are **known defects**: each states the
+behaviour we want, fails today, and says why — when a fix lands, the test
+starts passing and Vitest asks for the `.fails` to be removed. The capture
+tests run once `fetch:speech` and `fetch:models` have; the recognition tests
+also need `fetch:whisper`.
+
+To replay a recording of your own — any WAV file, e.g. cut from the video that
+misbehaves with `ffmpeg -i video.mp4 -ac 1 clip.wav`:
+
+```bash
+REPLAY_AUDIO=clip.wav REPLAY_LANGUAGE=korean bun run replay
+```
+
+| Variable           | Meaning                                                                        |
+| ------------------ | ------------------------------------------------------------------------------ |
+| `REPLAY_AUDIO`     | The recording (WAV, any sample rate, mono or stereo).                          |
+| `REPLAY_VAD`       | `energy` (default, as in the app) or `silero`.                                 |
+| `REPLAY_LANGUAGE`  | Language given to Whisper, e.g. `korean`. Unset is what the app sends today.   |
+| `REPLAY_REFERENCE` | Text file with what is actually said, to get a character error rate.           |
+| `REPLAY_ASR_RTF`   | Model a slower device: seconds of recognition per second of audio (default 0). |
+
+Every replay leaves its report in `replay-results/<name>/report.txt`
+next to `chunk-*.wav` — the exact audio the recognizer was given, which is the
+quickest way to tell a capture problem from a recognition problem. Set
+`REPLAY_VERBOSE=1` to print the Korean test's reports as well. Reading one:
+
+- **captured** — share of the speech that reached the recognizer at all. Low
+  means the VAD or chunker dropped it.
+- **onset cut** — how far into an utterance its first chunk began.
+- **CER** — character error rate against the reference (0 is perfect; above 1
+  means mostly invented text).
+- **lag** — how old a cue's first words were when it was committed.
+- **shown** — how long the overlay displayed a cue to someone watching live.
+  Zero means it was committed after its time span had already passed.
+
+The Korean test also writes its recording to
+`replay-results/korean-recording.wav`. To watch the same audio go through the
+real app on WebGPU, start Chrome with it as the microphone and pick the
+_Microphone_ audio source:
+
+```bash
+chrome --use-fake-ui-for-media-stream --use-fake-device-for-media-stream \
+  --use-file-for-fake-audio-capture="$PWD/replay-results/korean-recording.wav"
+```
 
 ## Project layout
 
@@ -230,6 +293,8 @@ src/lib/
   youtube/    IFrame Player API wrapper, URL parsing, embed component
   ui/         SubtitleOverlay, Controls, TranscribePanel, TranslatePanel,
               TranscriptList, themes
+  replay/     test tooling: play a recording through the pipeline on a
+              simulated clock and score capture, accuracy, lag and display
   pipeline.svelte.ts   reactive orchestrator wiring it all together
 ```
 

@@ -1,6 +1,7 @@
 # Hermetic test runner: type-check (svelte-check), unit/component tests
-# (Vitest, includes the real-model Silero ONNX integration test — the model is
-# fetched into .model-cache/ at image build time; no model files live in the
+# (Vitest, includes the real-model Silero ONNX integration test and the Korean
+# recording replay — the model and the speech clips are fetched into
+# .model-cache/ at image build time; no model or audio files live in the
 # repo), and the Playwright e2e suite, all in one image.
 #
 # The base image version MUST match the @playwright/test version in bun.lock —
@@ -23,6 +24,13 @@ RUN bun install --frozen-lockfile
 # e2e test (its own layer, so source changes don't re-download the weights).
 COPY scripts/fetch-silero.mjs scripts/
 RUN node scripts/fetch-silero.mjs
+
+# Likewise the Korean speech clips the recording replay test plays through the
+# capture stages (~3MB). Whisper's weights are deliberately not fetched: the
+# replay's recognition tests are opt-in (`bun run fetch:whisper`) and skip here.
+COPY scripts/fetch-speech.mjs scripts/
+COPY tests/fixtures/korean-speech.json tests/fixtures/
+RUN node scripts/fetch-speech.mjs
 
 COPY . .
 
