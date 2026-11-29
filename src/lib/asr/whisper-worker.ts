@@ -2,6 +2,7 @@
 import { env, pipeline } from '@huggingface/transformers';
 import { applyModelHost } from '../model-host';
 import type { AsrBackend } from '../pipeline.svelte';
+import { whisperTranscribe } from './whisper-transcribe';
 
 // Optional HF-compatible mirror / self-hosted weights (build-time env).
 applyModelHost(env, import.meta.env.VITE_MODEL_HOST);
@@ -40,24 +41,11 @@ ctx.onmessage = async (event: MessageEvent<InboundMessage>) => {
 
     if (message.type === 'transcribe') {
       if (!transcriber) throw new Error('Whisper model is not loaded yet.');
-      const output = await transcriber(message.audio, {
-        language: message.language,
-        task: 'transcribe',
-        return_timestamps: true
-      });
-      // Single audio input -> single result object (arrays only appear for batches).
-      const item = Array.isArray(output) ? output[0] : output;
-      const text: string = item?.text ?? '';
-      const toMs = (seconds: number | null | undefined) =>
-        seconds == null ? null : Math.round(seconds * 1000);
-      const segments = ((item?.chunks ?? []) as Array<{
-        text?: string;
-        timestamp?: [number | null, number | null];
-      }>).map((chunk) => ({
-        text: chunk.text ?? '',
-        startMs: toMs(chunk.timestamp?.[0]),
-        endMs: toMs(chunk.timestamp?.[1])
-      }));
+      const { text, segments } = await whisperTranscribe(
+        transcriber,
+        message.audio,
+        message.language
+      );
       ctx.postMessage({ type: 'result', id: message.id, text, segments });
     }
   } catch (err) {

@@ -25,7 +25,8 @@ export const DEFAULT_ASR_SETTINGS: AsrSettings = {
   nemotronChunkMs: DEFAULT_NEMOTRON_CHUNK
 };
 
-const WHISPER_MODEL = 'onnx-community/whisper-base';
+/** The Whisper checkpoint the app runs (also what the replay tests fetch). */
+export const WHISPER_MODEL = 'onnx-community/whisper-base';
 
 export interface AsrFactoryDeps {
   /** Seams so tests can avoid constructing real Web Workers. */
