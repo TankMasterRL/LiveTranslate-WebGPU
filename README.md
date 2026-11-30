@@ -253,9 +253,10 @@ so none of this needs a GPU.
 [FLEURS](https://huggingface.co/datasets/google/fleurs) clips (CC BY 4.0) with
 known transcripts and utterance timings, kept in Git LFS under
 `tests/fixtures/speech/ko/` and pinned in `tests/fixtures/korean-speech.json`.
-Its `it.fails` tests are **known defects**: each states the behaviour we want,
-fails today, and says why — when a fix lands, the test starts passing and
-Vitest asks for the `.fails` to be removed. The capture tests run once
+A test marked `it.fails` there is a **known defect**: it states the behaviour
+we want, fails today, and says why — when a fix lands, the test starts passing
+and Vitest asks for the `.fails` to be removed. (None are open at the moment.)
+The capture tests run once
 `git lfs pull` and `fetch:models` have; the recognition tests also need
 `fetch:whisper`, and the translation tests `fetch:translation`. CI has all four.
 
@@ -281,7 +282,8 @@ quickest way to tell a capture problem from a recognition problem. Set
 
 - **captured** — share of the speech that reached the recognizer at all. Low
   means the VAD or chunker dropped it.
-- **onset cut** — how far into an utterance its first chunk began.
+- **onset cut** — how far into an utterance its first chunk began. Above zero,
+  the recognizer never heard the start of the first word.
 - **CER** — character error rate against the reference (0 is perfect; above 1
   means mostly invented text).
 - **lag** — how old a cue's first words were when it was committed.
@@ -343,8 +345,14 @@ whole), and at 7 s regardless, at the quietest moment available. On the test
 recording that keeps every line within 5.5 s of its first word, before
 recognition time; waiting for each sentence to end left them 10–19 s behind.
 
-Each chunk becomes one subtitle line. Its start is real — backdated by the
-chunk's duration to when the speech began — and it stays on screen long enough
+A chunk also reaches back: it opens with the 320 ms of audio from just before
+the VAD fired. A VAD only reacts once a sound is under way, so a chunk that
+starts where it fired is missing the opening of its first word — 40–100 ms
+with Silero on the test recording, 260 ms with the volume turned down — and
+the recognizer then garbles that word, or invents the phrase.
+
+Each chunk becomes one subtitle line. Its start is real — backdated to where
+the VAD heard the speech begin (the lead-in is for the recognizer only) — and it stays on screen long enough
 to read, measured from when it arrives. Recognizers may return a chunk as
 several timed segments; those are not split into separate lines, because a
 line dated at its segment's true time is already in the past when the result

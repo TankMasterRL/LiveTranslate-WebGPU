@@ -22,12 +22,19 @@ export const SILERO_VAD_OPTIONS: SileroVadOptions = { threshold: 0.5, hangoverFr
  * measured on the Korean replay recording: 2.5s/7s keeps every line within
  * 5.5s of its first word at the recognition accuracy of uncut utterances,
  * where a 2s target starts to cost accuracy and 3s lets lines slip past 6s.
+ *
+ * Each chunk opens with the 320ms (ten frames) before the VAD fired. A VAD
+ * hears a sound only once it is under way, and without that lead the first
+ * word lost its opening: up to 100ms under Silero on the same recording,
+ * 260ms with the volume down — enough for Whisper to get the word wrong or
+ * replace the whole phrase.
  */
 export const CHUNKER_OPTIONS: SpeechChunkerOptions = {
   sampleRate: 16_000,
   minSpeechMs: 400,
   targetDurationMs: 2500,
-  maxDurationMs: 7000
+  maxDurationMs: 7000,
+  preRollMs: 320
 };
 
 /** How long the overlay keeps a cue up either side of its span. */

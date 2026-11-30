@@ -184,6 +184,17 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
       expect(quiet.trace.utterances).toHaveLength(normal.trace.utterances.length);
     });
 
+    // Regression: the energy VAD lost a first sound too — 140ms of the opening
+    // utterance at low volume, while its threshold was still finding the level.
+    it('keeps the first sound of every utterance, at any volume', () => {
+      for (const { score } of [normal, quiet]) {
+        const cut = perUtterance(score, (u) => `${u.onsetLossMs}ms`);
+        for (const utterance of score.utterances) {
+          expect(utterance.onsetLossMs, cut).toBeLessThanOrEqual(20);
+        }
+      }
+    });
+
     // Regression: a chunk used to reach the recognizer only once the VAD had
     // heard its closing silence, so the first words of a sentence were as old
     // as the sentence was long before any recognition time was added — 9–10s
@@ -234,15 +245,18 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
       }
     });
 
-    // KNOWN DEFECT — garbled first words. The chunker starts a chunk at the
-    // frame where the VAD fires and keeps nothing from before it, and
-    // SileroVad answers one frame late, so the first 40–100ms of every
-    // utterance never reach the recognizer. (20ms is the resolution of the
-    // reference spans.)
-    it.fails('keeps the first sound of every utterance', () => {
-      const cut = perUtterance(normal.score, (u) => `${u.onsetLossMs}ms`);
-      for (const utterance of normal.score.utterances) {
-        expect(utterance.onsetLossMs, cut).toBeLessThanOrEqual(20);
+    // Regression: garbled first words. A chunk began at the frame the VAD
+    // fired on, and Silero fires late — a frame by construction, more while
+    // its probability climbs — so 40–100ms of every utterance never reached
+    // the recognizer, 260ms of one with the volume down. The chunker now
+    // opens a chunk with the audio from just before. (20ms is the resolution
+    // of the reference spans.)
+    it('keeps the first sound of every utterance, at any volume', () => {
+      for (const { score } of [normal, quiet]) {
+        const cut = perUtterance(score, (u) => `${u.onsetLossMs}ms`);
+        for (const utterance of score.utterances) {
+          expect(utterance.onsetLossMs, cut).toBeLessThanOrEqual(20);
+        }
       }
     });
 

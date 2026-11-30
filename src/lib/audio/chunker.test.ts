@@ -160,3 +160,120 @@ describe('SpeechChunker with a target duration', () => {
     expect(pushAll(chunker, [...loud(8), ...quiet(4), ...loud(12)])).toEqual(nothing(24));
   });
 });
+
+describe('SpeechChunker with a pre-roll', () => {
+  // 1 sample == 1ms, 50ms frames. Every frame carries its own value, so a
+  // chunk shows exactly which frames it was built from.
+  const rolled = { sampleRate: 1000, minSpeechMs: 100, maxDurationMs: 2000, preRollMs: 100 };
+  const marked = (value: number) => frame(50, value);
+  /** The distinct frame values in a chunk, in order. */
+  const marks = (chunk: Float32Array | null) =>
+    chunk && [...new Set(Array.from(chunk, (sample) => Math.round(sample * 100) / 100))];
+
+  it('opens a chunk with the audio from just before the VAD fired', () => {
+    const chunker = new SpeechChunker(rolled);
+    for (const value of [0.01, 0.02, 0.03]) chunker.push(marked(value), false);
+    for (const value of [0.5, 0.6, 0.7]) chunker.push(marked(value), true);
+
+    const chunk = chunker.push(marked(0.04), false);
+    // The last 100ms of the silence, then the speech.
+    expect(marks(chunk)).toEqual([0.02, 0.03, 0.5, 0.6, 0.7]);
+  });
+
+  it('takes what there is when less than the pre-roll came before', () => {
+    const chunker = new SpeechChunker(rolled);
+    chunker.push(marked(0.01), false);
+    for (const value of [0.5, 0.6]) chunker.push(marked(value), true);
+
+    expect(marks(chunker.flush())).toEqual([0.01, 0.5, 0.6]);
+  });
+
+  it('never gives the same audio to two chunks', () => {
+    const chunker = new SpeechChunker(rolled);
+    for (const value of [0.5, 0.6]) chunker.push(marked(value), true);
+    // One frame of silence closes the first chunk and is all that lies
+    // between it and the second.
+    expect(marks(chunker.push(marked(0.01), false))).toEqual([0.5, 0.6]);
+    for (const value of [0.7, 0.8]) chunker.push(marked(value), true);
+
+    expect(marks(chunker.flush())).toEqual([0.01, 0.7, 0.8]);
+  });
+
+  it('does not reach back across a blip it dropped', () => {
+    const chunker = new SpeechChunker(rolled);
+    chunker.push(marked(0.01), false);
+    chunker.push(marked(0.9), true); // 50ms: under the minimum, dropped
+    expect(chunker.push(marked(0.02), false)).toBeNull();
+    for (const value of [0.5, 0.6]) chunker.push(marked(value), true);
+
+    // 0.01 is not the audio just before this speech — the blip was.
+    expect(marks(chunker.flush())).toEqual([0.02, 0.5, 0.6]);
+  });
+
+  it('does not count the pre-roll as speech when dropping blips', () => {
+    const chunker = new SpeechChunker(rolled);
+    for (const value of [0.01, 0.02]) chunker.push(marked(value), false);
+    chunker.push(marked(0.9), true); // 50ms of speech + 100ms of pre-roll
+
+    expect(chunker.push(marked(0.03), false)).toBeNull();
+  });
+
+  it('counts the pre-roll towards the maximum length', () => {
+    const chunker = new SpeechChunker({ ...rolled, maxDurationMs: 500 });
+    for (const value of [0.01, 0.02]) chunker.push(marked(value), false);
+    const emitted = Array.from({ length: 8 }, () => chunker.push(frame(50), true));
+
+    // 100ms of pre-roll + 400ms of speech is all the recognizer may be given.
+    expect(emitted.map((chunk) => chunk?.length ?? null)).toEqual([
+      ...Array.from({ length: 7 }, () => null),
+      500
+    ]);
+  });
+
+  it('measures the target duration and the pauses from where the speech began', () => {
+    const paced = { ...rolled, targetDurationMs: 300 };
+    const speech = [
+      ...Array.from({ length: 6 }, () => frame(50, 0.5)),
+      ...Array.from({ length: 4 }, () => frame(50, 0.01)),
+      ...Array.from({ length: 10 }, () => frame(50, 0.5))
+    ];
+    const lengths = (chunker: SpeechChunker) =>
+      speech.map((each) => chunker.push(each, true)?.length ?? null);
+
+    const plain = new SpeechChunker(paced);
+    const withPreRoll = new SpeechChunker(paced);
+    for (let i = 0; i < 2; i++) withPreRoll.push(frame(50, 0.001), false);
+
+    // The same cut at the same moment; the chunk is just 100ms longer.
+    const expected = lengths(plain);
+    expect(expected.filter((length) => length !== null)).toEqual([500]);
+    expect(lengths(withPreRoll)).toEqual(expected.map((length) => length && length + 100));
+    expect(withPreRoll.heldSamples).toBe(plain.heldSamples);
+  });
+
+  it('reports how much of an emitted chunk is pre-roll', () => {
+    const chunker = new SpeechChunker({ ...rolled, targetDurationMs: 300 });
+    expect(chunker.leadSamples).toBe(0);
+    for (const value of [0.01, 0.02, 0.03]) chunker.push(marked(value), false);
+    const speech = [
+      ...Array.from({ length: 6 }, () => frame(50, 0.5)),
+      ...Array.from({ length: 4 }, () => frame(50, 0.01)),
+      ...Array.from({ length: 10 }, () => frame(50, 0.5))
+    ];
+    const cut = speech.map((each) => chunker.push(each, true)).find((chunk) => chunk !== null);
+
+    expect(cut).toHaveLength(600);
+    expect(chunker.leadSamples).toBe(100);
+    // What was held back at the cut follows on directly: no pre-roll.
+    expect(chunker.flush()).toHaveLength(500);
+    expect(chunker.leadSamples).toBe(0);
+  });
+
+  it('keeps nothing from before the speech by default', () => {
+    const chunker = new SpeechChunker({ sampleRate: 1000, minSpeechMs: 100 });
+    chunker.push(marked(0.01), false);
+    for (const value of [0.5, 0.6]) chunker.push(marked(value), true);
+
+    expect(marks(chunker.flush())).toEqual([0.5, 0.6]);
+  });
+});

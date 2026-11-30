@@ -106,6 +106,35 @@ describe('TranscriptionPipeline', () => {
     expect(track.cues[0].startMs).toBe(8900);
   });
 
+  it('gives the recognizer the audio from just before the speech, and starts the cue at the speech', async () => {
+    // The chunker's pre-roll: a VAD fires only once a sound is under way, so
+    // the chunk opens with what came just before. That lead is for the
+    // recognizer — the line itself still begins where the speech was heard.
+    const track = new SubtitleTrack();
+    const capture = makeFakeCapture();
+    const chunks: Array<{ startMs: number; endMs: number; samples: number }> = [];
+    const pipeline = new TranscriptionPipeline({
+      ...baseDeps(track, capture),
+      nowMs: () => 10_000,
+      asr: asrOf(() => ({ text: 'hola' })),
+      vad: { process: (frame) => frame[0] > 0.1, reset: () => {} },
+      chunkerOptions: { sampleRate: 16_000, minSpeechMs: 100, preRollMs: 100 },
+      onChunk: ({ audio, startMs, endMs }) => chunks.push({ startMs, endMs, samples: audio.length })
+    });
+    await pipeline.start('microphone');
+
+    // 50ms frames: 200ms of silence, 400ms of speech, then silence again.
+    const frame = (level: number) => new Float32Array(800).fill(level);
+    for (let i = 0; i < 4; i++) capture.frame(frame(0));
+    for (let i = 0; i < 8; i++) capture.frame(frame(0.5));
+    capture.frame(frame(0));
+
+    await vi.waitFor(() => expect(track.cues.length).toBe(1));
+    // The chunk: 100ms of pre-roll and the 400ms of speech.
+    expect(chunks).toEqual([{ startMs: 9500, endMs: 10_000, samples: 8000 }]);
+    expect(track.cues[0].startMs).toBe(9600);
+  });
+
   it('falls back to the wasm backend when WebGPU is unavailable', async () => {
     const capture = makeFakeCapture();
     const deps: PipelineDeps = {

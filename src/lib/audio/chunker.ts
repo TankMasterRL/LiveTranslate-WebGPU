@@ -12,6 +12,11 @@ export interface SpeechChunkerOptions {
    * leaving only the VAD and `maxDurationMs` to end a chunk.
    */
   targetDurationMs?: number;
+  /**
+   * Open each chunk with this much of the audio from just before the VAD
+   * fired (default 0: start at the frame the VAD fired on).
+   */
+  preRollMs?: number;
 }
 
 /** A frame this far under the chunk's average level is a gap in the speech… */
@@ -39,6 +44,15 @@ const CONFIRM_MS = 500;
  * the audio after a cut is held back and opens the next chunk (`heldSamples`).
  * At the max length the same care applies: cut at a pause still waiting for
  * its confirmation, else at the quietest moment since the target.
+ *
+ * Where a chunk begins needs care too. A VAD only fires once a sound is well
+ * under way — a frame late by construction for Silero, a quarter of a second
+ * late on quiet audio — and a chunk that starts there has lost the opening
+ * consonant of its first word, which the recognizer then gets wrong. With a
+ * pre-roll the chunker remembers the last moments of what the VAD called
+ * silence and opens the chunk with them. That lead is not speech: the target
+ * duration, the pause level and the minimum length are measured without it.
+ * Only the maximum counts it, being a limit on what the recognizer is given.
  */
 export class SpeechChunker {
   #frames: Float32Array[] = [];
@@ -52,11 +66,19 @@ export class SpeechChunker {
   #cut: number | null = null;
   /** Samples of non-quiet audio since that pause. */
   #speechAfterCut = 0;
+  /** The latest frames the VAD called silence, since the last chunk closed. */
+  #recent: Float32Array[] = [];
+  #recentLength = 0;
+  /** The pre-roll the open chunk will start with. */
+  #lead: Float32Array[] = [];
+  #leadLength = 0;
+  #emittedLead = 0;
   readonly #maxSamples: number;
   readonly #minSamples: number;
   readonly #targetSamples: number;
   readonly #pauseSamples: number;
   readonly #confirmSamples: number;
+  readonly #preRollSamples: number;
 
   constructor(options: SpeechChunkerOptions) {
     const { sampleRate } = options;
@@ -69,6 +91,7 @@ export class SpeechChunker {
         : samples(options.targetDurationMs);
     this.#pauseSamples = samples(PAUSE_MS);
     this.#confirmSamples = samples(CONFIRM_MS);
+    this.#preRollSamples = samples(options.preRollMs ?? 0);
   }
 
   /**
@@ -79,10 +102,31 @@ export class SpeechChunker {
     return this.#length;
   }
 
+  /**
+   * Samples at the head of the chunk just emitted that are pre-roll: the
+   * speech the VAD heard begins this far into it.
+   */
+  get leadSamples(): number {
+    return this.#emittedLead;
+  }
+
   /** Push a frame with its VAD verdict; returns a chunk when one is ready. */
   push(frame: Float32Array, speech: boolean): Float32Array | null {
-    // Silence: close an open segment, ignore otherwise.
-    if (!speech) return this.flush();
+    // Silence: close an open chunk, and keep the frame in case speech follows.
+    if (!speech) {
+      const chunk = this.flush();
+      this.#remember(frame);
+      return chunk;
+    }
+
+    // Speech after silence: the chunk opens with what led up to it. (After a
+    // cut there is no silence to draw on — the held audio runs straight on.)
+    if (this.#frames.length === 0) {
+      this.#lead = this.#recent;
+      this.#leadLength = this.#recentLength;
+      this.#recent = [];
+      this.#recentLength = 0;
+    }
 
     const level = rms(frame);
     const quiet =
@@ -107,13 +151,27 @@ export class SpeechChunker {
     if (this.#cut !== null && this.#speechAfterCut >= this.#confirmSamples) {
       return this.#emit(this.#cut);
     }
-    if (this.#length >= this.#maxSamples) return this.#emit(this.#cut ?? this.#quietestCut());
+    if (this.#length + this.#leadLength >= this.#maxSamples) {
+      return this.#emit(this.#cut ?? this.#quietestCut());
+    }
     return null;
   }
 
   /** Emit any in-progress chunk (e.g. when capture stops). */
   flush(): Float32Array | null {
     return this.#frames.length > 0 ? this.#emit(this.#frames.length) : null;
+  }
+
+  /** Keep a silent frame as pre-roll, and no more of them than that takes. */
+  #remember(frame: Float32Array): void {
+    this.#recent.push(frame);
+    this.#recentLength += frame.length;
+    while (
+      this.#recent.length > 0 &&
+      this.#recentLength - this.#recent[0].length >= this.#preRollSamples
+    ) {
+      this.#recentLength -= this.#recent.shift()!.length;
+    }
   }
 
   /**
@@ -131,9 +189,16 @@ export class SpeechChunker {
     return best;
   }
 
-  /** Emit the first `count` frames as a chunk; the rest opens the next one. */
+  /**
+   * Emit the first `count` frames as a chunk, behind its pre-roll; the rest
+   * opens the next one.
+   */
   #emit(count: number): Float32Array | null {
     const frames = this.#frames.slice(0, count);
+    const lead = this.#lead;
+    const leadLength = this.#leadLength;
+    this.#lead = [];
+    this.#leadLength = 0;
     this.#frames = this.#frames.slice(count);
     this.#levels = this.#levels.slice(count);
     this.#length = this.#frames.reduce((sum, frame) => sum + frame.length, 0);
@@ -142,12 +207,13 @@ export class SpeechChunker {
     this.#cut = null;
     this.#speechAfterCut = 0;
 
-    const total = frames.reduce((sum, frame) => sum + frame.length, 0);
-    if (total < this.#minSamples) return null;
+    const speech = frames.reduce((sum, frame) => sum + frame.length, 0);
+    if (speech < this.#minSamples) return null;
+    this.#emittedLead = leadLength;
 
-    const out = new Float32Array(total);
+    const out = new Float32Array(leadLength + speech);
     let offset = 0;
-    for (const frame of frames) {
+    for (const frame of [...lead, ...frames]) {
       out.set(frame, offset);
       offset += frame.length;
     }

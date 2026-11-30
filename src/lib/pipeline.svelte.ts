@@ -147,27 +147,32 @@ export class TranscriptionPipeline {
 
   async stop(): Promise<void> {
     const tail = this.#chunker.flush();
+    const leadSamples = this.#chunker.leadSamples;
     await this.#capture?.stop();
     this.#capture = null;
     this.#vad.reset();
     this.level = 0;
     this.status = 'idle';
-    if (tail) void this.#handleChunk(tail);
+    if (tail) void this.#handleChunk(tail, 0, leadSamples);
   }
 
   #onFrame(frame: Float32Array): void {
     this.level = rms(frame);
     const active = this.#vad.process(frame);
     const chunk = this.#chunker.push(frame, active);
-    if (chunk) void this.#handleChunk(chunk, this.#chunker.heldSamples);
+    if (chunk) {
+      void this.#handleChunk(chunk, this.#chunker.heldSamples, this.#chunker.leadSamples);
+    }
   }
 
   /**
    * @param heldSamples Audio captured after the chunk ended that the chunker
    *   is keeping for the next one (it cuts at a pause only once the speech
    *   has gone on past it).
+   * @param leadSamples How much of the chunk's head is pre-roll: audio from
+   *   before the VAD fired, there for the recognizer's sake.
    */
-  async #handleChunk(chunk: Float32Array, heldSamples = 0): Promise<void> {
+  async #handleChunk(chunk: Float32Array, heldSamples = 0, leadSamples = 0): Promise<void> {
     // The chunk was captured over the durationMs before it ended, so the
     // utterance began that far before its end on the media timeline — and it
     // ended "now" less whatever was captured since.
@@ -194,10 +199,12 @@ export class TranscriptionPipeline {
 
     // One cue per chunk, whatever segments the recognizer split it into: a
     // cue per segment at its true time would be in the past already, and so
-    // never shown — see utteranceToCue.
+    // never shown — see utteranceToCue. It spans the speech, not the pre-roll
+    // the chunk opens with.
+    const speechMs = durationMs - toMs(leadSamples);
     const cue = utteranceToCue(result, {
-      utteranceStartMs: endedMs - durationMs,
-      utteranceDurationMs: durationMs
+      utteranceStartMs: endedMs - speechMs,
+      utteranceDurationMs: speechMs
     });
     if (!cue) return;
 
