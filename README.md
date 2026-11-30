@@ -78,9 +78,10 @@ The whole test suite — `svelte-check`, the Vitest unit/component tests
 (including the real-model Silero ONNX integration test), and the Playwright
 e2e suite — is packaged into a container (`Dockerfile.test`, based on the
 official Playwright image pinned to the `@playwright/test` version in the
-lockfile). The image downloads the Silero model and the Korean speech clips of
-the [recording replay](#replaying-a-recording) into `.model-cache/` at build
-time, since no model or audio files are stored in the repo:
+lockfile). The image downloads the Silero model into `.model-cache/` at build
+time, since no model files are stored in the repo; the Korean speech clips of
+the [recording replay](#replaying-a-recording) come with the checkout through
+Git LFS (`git lfs pull`):
 
 ```bash
 bun run test:docker   # docker build -f Dockerfile.test … && docker run --rm --ipc=host …
@@ -204,7 +205,7 @@ WebGPU/Worker/AudioContext wiring is exercised by e2e + manual verification.
 bun run fetch:models  # download Silero into .model-cache/ (gitignored) for the
                       # real-model integration test and the offline e2e test;
                       # both skip themselves when it's absent
-bun run fetch:speech  # download the Korean speech clips of the recording replay
+git lfs pull          # the Korean speech clips of the recording replay (Git LFS)
 bun run fetch:whisper # opt-in (~77 MB): Whisper weights, so the replay can run
                       # real recognition
 bun run test          # Vitest unit + component tests (not `bun test`)
@@ -229,14 +230,15 @@ it was committed, and how long the overlay actually showed it. Whisper runs on
 Node's CPU runtime with the same model and decode call as the browser worker,
 so none of this needs a GPU.
 
-`bun run test` includes a replay of a 62-second Korean recording (four
-[FLEURS](https://huggingface.co/datasets/google/fleurs) clips, CC BY 4.0,
-pinned in `tests/fixtures/korean-speech.json`), with known transcripts and
-utterance timings. Its `it.fails` tests are **known defects**: each states the
-behaviour we want, fails today, and says why — when a fix lands, the test
-starts passing and Vitest asks for the `.fails` to be removed. The capture
-tests run once `fetch:speech` and `fetch:models` have; the recognition tests
-also need `fetch:whisper`.
+`bun run test` includes a replay of a 62-second Korean recording: four
+[FLEURS](https://huggingface.co/datasets/google/fleurs) clips (CC BY 4.0) with
+known transcripts and utterance timings, kept in Git LFS under
+`tests/fixtures/speech/ko/` and pinned in `tests/fixtures/korean-speech.json`.
+Its `it.fails` tests are **known defects**: each states the behaviour we want,
+fails today, and says why — when a fix lands, the test starts passing and
+Vitest asks for the `.fails` to be removed. The capture tests run once
+`git lfs pull` and `fetch:models` have; the recognition tests also need
+`fetch:whisper`.
 
 To replay a recording of your own — any WAV file, e.g. cut from the video that
 misbehaves with `ffmpeg -i video.mp4 -ac 1 clip.wav`:

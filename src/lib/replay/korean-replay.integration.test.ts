@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CHUNKER_OPTIONS } from '../audio/tuning';
@@ -27,9 +27,9 @@ import { encodeWav } from './wav';
 // leaves a report and the recognizer's input audio in replay-results/
 // (REPLAY_VERBOSE=1 also prints the reports).
 //
-// Nothing here is stored in the repo. The speech is four FLEURS clips
-// (`bun run fetch:speech`, pinned in tests/fixtures/korean-speech.json); the
-// VAD tests need the Silero model (`bun run fetch:models`) and the recognition
+// The speech is four FLEURS clips kept in Git LFS (tests/fixtures/speech/ko/,
+// pinned in tests/fixtures/korean-speech.json) — `git lfs pull` after cloning.
+// The Silero tests need its model (`bun run fetch:models`) and the recognition
 // tests Whisper's q8 weights (`bun run fetch:whisper`, opt-in at 77MB). Each
 // group skips itself when its files are absent.
 //
@@ -37,7 +37,7 @@ import { encodeWav } from './wav';
 // it does not hold today, and the comment says why. When a fix lands the test
 // starts passing, Vitest reports that, and the `.fails` comes off.
 
-const SPEECH_DIR = process.env.SPEECH_FIXTURE_DIR ?? '.model-cache/speech/ko';
+const SPEECH_DIR = process.env.SPEECH_FIXTURE_DIR ?? 'tests/fixtures/speech/ko';
 const manifest = JSON.parse(readFileSync('tests/fixtures/korean-speech.json', 'utf8')) as {
   clips: Array<{
     id: string;
@@ -47,7 +47,11 @@ const manifest = JSON.parse(readFileSync('tests/fixtures/korean-speech.json', 'u
     speechMs: [number, number];
   }>;
 };
-const haveSpeech = manifest.clips.every((clip) => existsSync(join(SPEECH_DIR, clip.file)));
+// A checkout without `git lfs pull` has ~130-byte pointer files in place of the audio.
+const haveSpeech = manifest.clips.every((clip) => {
+  const path = join(SPEECH_DIR, clip.file);
+  return existsSync(path) && statSync(path).size > 1024;
+});
 
 /** Speech level of a normally mastered video (-20dBFS RMS). */
 const NORMAL_LEVEL = 0.1;

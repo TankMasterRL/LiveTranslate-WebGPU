@@ -1,7 +1,5 @@
 {
-  "description": "Korean read speech for the recording-replay tests: the first four clips of the Google FLEURS ko_kr dev split (https://huggingface.co/datasets/google/fleurs, CC BY 4.0). The audio is not stored in this repo — `bun run fetch:speech` downloads it into the gitignored .model-cache/speech/ko/. `speechMs` is where the words start and end inside each clip (read off its loudness envelope; the clips carry up to 2.4s of room tone, clicks and breaths around the speech).",
-  "archivePath": "/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ko_kr/audio/dev.tar.gz",
-  "archivePrefixBytes": 2800000,
+  "description": "Korean read speech for the recording replay tests: the first four clips of the Google FLEURS ko_kr dev split (https://huggingface.co/datasets/google/fleurs, CC BY 4.0), stored unmodified with Git LFS in tests/fixtures/speech/ko/ (`git lfs pull`). `sha256` pins each file; `speechMs` is where the words start and end inside it (read off its loudness envelope; the clips carry up to 2.4s of room tone, clicks and breaths around the speech).",
   "clips": [
     {
       "id": "carbon-economy",
