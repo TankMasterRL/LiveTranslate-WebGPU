@@ -25,11 +25,15 @@ RUN bun install --frozen-lockfile
 COPY scripts/fetch-silero.mjs scripts/
 RUN node scripts/fetch-silero.mjs
 
-# Whisper's weights are deliberately not fetched: the recording replay's
-# recognition tests are opt-in (`bun run fetch:whisper`) and skip here. Its
-# speech clips (tests/fixtures/speech/, Git LFS) arrive with COPY below — the
-# build context must be an LFS checkout, or the replay skips itself.
+# Whisper's q8 weights (~77MB, its own layer too): the weights the app runs on
+# its WASM fallback. With them the image covers that fallback for real — the
+# e2e test that loads Whisper in the browser without WebGPU, and the recording
+# replay's recognition tests on Node's CPU runtime.
+COPY scripts/fetch-whisper.mjs scripts/
+RUN node scripts/fetch-whisper.mjs
 
+# The replay's speech clips (tests/fixtures/speech/, Git LFS) arrive with COPY
+# below — the build context must be an LFS checkout, or the replay skips itself.
 COPY . .
 
 # The e2e webServer builds the app and serves it on :4173 internally, so this

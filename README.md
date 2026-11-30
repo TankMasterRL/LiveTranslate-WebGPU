@@ -42,7 +42,8 @@ overlay is a sibling element positioned over the player; timing comes from the
 ## Requirements
 
 - A **WebGPU-capable browser** (Chrome/Edge; Firefox Nightly / Safari TP). Without
-  WebGPU the app falls back to WASM (slower). The UI shows which backend is active.
+  WebGPU the app falls back to WASM (slower: quantized weights on a single thread).
+  The UI shows which backend is active.
   The Nemotron engine additionally needs WebAssembly JSPI (Chrome/Edge 137+).
 - First run downloads the model weights from Hugging Face — Whisper (or
   Nemotron if selected), plus the Silero VAD and translation models if you
@@ -78,10 +79,10 @@ The whole test suite — `svelte-check`, the Vitest unit/component tests
 (including the real-model Silero ONNX integration test), and the Playwright
 e2e suite — is packaged into a container (`Dockerfile.test`, based on the
 official Playwright image pinned to the `@playwright/test` version in the
-lockfile). The image downloads the Silero model into `.model-cache/` at build
-time, since no model files are stored in the repo; the Korean speech clips of
-the [recording replay](#replaying-a-recording) come with the checkout through
-Git LFS (`git lfs pull`):
+lockfile). The image downloads the Silero model and Whisper's q8 weights into
+`.model-cache/` at build time, since no model files are stored in the repo;
+the Korean speech clips of the [recording replay](#replaying-a-recording) come
+with the checkout through Git LFS (`git lfs pull`):
 
 ```bash
 bun run test:docker   # docker build -f Dockerfile.test … && docker run --rm --ipc=host …
@@ -89,8 +90,10 @@ bun run test:docker   # docker build -f Dockerfile.test … && docker run --rm -
 
 CI (`.github/workflows/ci.yml`) builds and runs this same container on every
 PR commit and on pushes to the mainline, so the test environment is identical
-locally and in CI. Runners have no GPU: real Whisper/translation inference
-remains manual verification (see above).
+locally and in CI. Runners have no GPU, so what CI exercises for real is the
+WASM fallback: Whisper's q8 weights load in headless Chromium, and transcribe
+the replay recording on Node's CPU runtime. Whisper and translation on WebGPU
+remain manual verification (see above).
 
 ## Getting started
 
@@ -215,8 +218,8 @@ bun run fetch:models  # download Silero into .model-cache/ (gitignored) for the
                       # real-model integration test and the offline e2e test;
                       # both skip themselves when it's absent
 git lfs pull          # the Korean speech clips of the recording replay (Git LFS)
-bun run fetch:whisper # opt-in (~77 MB): Whisper weights, so the replay can run
-                      # real recognition
+bun run fetch:whisper # Whisper's q8 weights (~77 MB): real recognition in the replay,
+                      # and the e2e test of the WASM fallback
 bun run test          # Vitest unit + component tests (not `bun test`)
 bun run test:e2e      # Playwright (YouTube API stubbed — no network)
 bun run check         # svelte-check
@@ -247,7 +250,7 @@ Its `it.fails` tests are **known defects**: each states the behaviour we want,
 fails today, and says why — when a fix lands, the test starts passing and
 Vitest asks for the `.fails` to be removed. The capture tests run once
 `git lfs pull` and `fetch:models` have; the recognition tests also need
-`fetch:whisper`.
+`fetch:whisper`. CI has all three.
 
 To replay a recording of your own — any WAV file, e.g. cut from the video that
 misbehaves with `ffmpeg -i video.mp4 -ac 1 clip.wav`:

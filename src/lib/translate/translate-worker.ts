@@ -2,6 +2,7 @@
 import { env, pipeline } from '@huggingface/transformers';
 import { applyModelHost } from '../model-host';
 import type { AsrBackend } from '../pipeline.svelte';
+import { transformersSessionOptions } from '../session-options';
 import { maxNewTokens, NO_REPEAT_NGRAM_SIZE, type TranslationRuntime } from './inference';
 
 // Optional HF-compatible mirror / self-hosted weights (build-time env).
@@ -37,6 +38,7 @@ async function load({ model, backend, dtype }: LoadMessage): Promise<void> {
     // fp16 on WebGPU, q8 on WASM — never q8 on WebGPU, whose quantized
     // matmuls have no GPU kernels (see chooseTranslationRuntime).
     dtype,
+    session_options: transformersSessionOptions(backend),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     progress_callback: (info: any) => ctx.postMessage({ type: 'progress', info })
   });

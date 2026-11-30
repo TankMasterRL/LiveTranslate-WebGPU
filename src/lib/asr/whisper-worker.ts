@@ -2,6 +2,7 @@
 import { env, pipeline, Tensor } from '@huggingface/transformers';
 import { applyModelHost } from '../model-host';
 import type { AsrBackend } from '../pipeline.svelte';
+import { transformersSessionOptions } from '../session-options';
 import {
   WhisperRecognizer,
   createLanguageDetector,
@@ -28,6 +29,7 @@ async function load(model: string, backend: AsrBackend): Promise<void> {
   const transcriber = (await pipeline('automatic-speech-recognition', model, {
     device: backend,
     dtype: backend === 'webgpu' ? 'fp32' : 'q8',
+    session_options: transformersSessionOptions(backend),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     progress_callback: (info: any) => ctx.postMessage({ type: 'progress', info })
   })) as unknown as WhisperPipeline & WhisperModelParts;

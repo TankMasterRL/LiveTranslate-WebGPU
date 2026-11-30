@@ -1,8 +1,9 @@
 // Download Whisper (onnx-community/whisper-base, the q8 weights the app runs
 // on its WASM fallback) into the gitignored .model-cache/hub/ so the
-// recording-replay tests can run real recognition in Node. Opt-in: at ~77MB
-// this is not part of `fetch:models`, and the tests that need it skip
-// themselves when it is absent.
+// recording-replay tests can run real recognition in Node, and the e2e suite
+// can load Whisper in a browser without WebGPU. At ~77MB it is kept apart
+// from `fetch:models`; the tests that need it skip themselves when it is
+// absent. Dockerfile.test runs it, so CI has the weights.
 //
 // The layout mirrors the hub (`<model>/<file>`), which is what transformers.js
 // reads through `env.localModelPath`. The revision is pinned, and the weight

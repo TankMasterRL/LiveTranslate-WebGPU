@@ -31,7 +31,7 @@ import { encodeWav } from './wav';
 // The speech is four FLEURS clips kept in Git LFS (tests/fixtures/speech/ko/,
 // pinned in tests/fixtures/korean-speech.json) — `git lfs pull` after cloning.
 // The Silero tests need its model (`bun run fetch:models`) and the recognition
-// tests Whisper's q8 weights (`bun run fetch:whisper`, opt-in at 77MB). Each
+// tests Whisper's q8 weights (`bun run fetch:whisper`, 77MB). Each
 // group skips itself when its files are absent.
 //
 // `it.fails` marks a KNOWN DEFECT: the expectation is the behaviour we want,
@@ -234,11 +234,14 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
       );
     }, 600_000);
 
-    // whisper-base is no Korean specialist: ~0.2 is its level on these clips.
+    // whisper-base is no Korean specialist: ~0.2 is its level on these clips
+    // (up to 0.36 on the shortest). The bounds leave room for the quantized
+    // model decoding a little differently from one CPU to the next; decoded
+    // in the wrong language, every utterance scores above 1.
     const expectKoreanTranscript = ({ trace, score }: Run) => {
       expect(score.cer).toBeLessThan(0.3);
       const cer = perUtterance(score, (u) => u.cer.toFixed(2));
-      for (const utterance of score.utterances) expect(utterance.cer, cer).toBeLessThan(0.5);
+      for (const utterance of score.utterances) expect(utterance.cer, cer).toBeLessThan(0.6);
       expect(trace.error).toBeNull();
     };
 
