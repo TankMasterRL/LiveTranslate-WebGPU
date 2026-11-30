@@ -196,16 +196,18 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
       }
     });
 
-    // KNOWN DEFECT — missing lines. When the recognizer returns a chunk as
-    // several timed segments, each is committed as a cue at its true (past)
-    // time and only the last is kept on screen for reading: someone watching
-    // live never sees the earlier ones, though the transcript panel lists
-    // them. Rarer now that chunks are a few seconds long — Whisper mostly
-    // returns those whole — but it still happens whenever one is split.
-    it.fails('shows every segment of a chunk the recognizer splits in two', () => {
+    // Regression: when the recognizer returned a chunk as several timed
+    // segments, each was committed as a cue at its true (past) time and only
+    // the last was kept on screen for reading — someone watching live never
+    // saw the earlier ones, though the transcript panel listed them. A chunk
+    // is now one cue. (The stub answers every chunk in two segments.)
+    it('shows all of a chunk the recognizer splits in two', () => {
       const shown = perUtterance(segmented.score, (u) => u.shownFraction.toFixed(2));
       for (const utterance of segmented.score.utterances) {
         expect(utterance.shownFraction, shown).toBe(1);
+      }
+      for (const cue of segmented.trace.cues) {
+        expect(cue.text).toBe('(first half) (second half)');
       }
     });
   });
@@ -311,6 +313,14 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
 
     it('transcribes Korean with the Silero VAD doing the listening', () => {
       expectKoreanTranscript(koreanSilero);
+    });
+
+    // Real segmentation this time: whatever Whisper splits, nothing it
+    // recognized may go unseen (it was 64% with Silero, before).
+    it('puts every line it recognizes on the overlay', () => {
+      for (const { score } of [auto, autoQuiet, korean, koreanSilero]) {
+        expect(score.shownFraction).toBe(1);
+      }
     });
   });
 

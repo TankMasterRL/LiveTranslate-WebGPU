@@ -122,8 +122,7 @@ settings persist across visits via localStorage.
 Two engines in the **Live transcription** panel's _Recognition model_ select:
 
 - **Whisper base** (default, ~150 MB) — OpenAI Whisper via
-  [transformers.js](https://huggingface.co/docs/transformers.js), multilingual
-  with per-segment timestamps.
+  [transformers.js](https://huggingface.co/docs/transformers.js), multilingual.
 - **Nemotron 3.5 streaming** (~790 MB) — NVIDIA's
   [nemotron-3.5-asr-streaming-0.6b](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)
   (the int4 ONNX export from
@@ -136,9 +135,9 @@ Two engines in the **Live transcription** panel's _Recognition model_ select:
   per-token GPU round-trips. On WebGPU the worker uses onnxruntime-web's
   native WebGPU execution provider (`onnxruntime-web/jspi`), which needs
   WebAssembly JSPI — Chrome/Edge 137 or later; on older browsers the load
-  fails with a message suggesting Whisper instead. Each VAD utterance is fed
-  through the model's streaming interface with carried encoder caches, and greedy
-  RNN-T emission frames give cues true timestamps.
+  fails with a message suggesting Whisper instead. Each chunk of speech is fed
+  through the model's streaming interface with carried encoder caches and
+  decoded greedily.
   All six model files are integrity-pinned by SHA-256, like the Silero VAD.
 
 The _Spoken language_ select applies to both engines. Nemotron is conditioned
@@ -344,10 +343,12 @@ whole), and at 7 s regardless, at the quietest moment available. On the test
 recording that keeps every line within 5.5 s of its first word, before
 recognition time; waiting for each sentence to end left them 10–19 s behind.
 
-Cue timestamps are real: utterance start is backdated by the captured chunk's
-duration, and Whisper's per-segment timestamps split long utterances into
-correctly-timed lines (the transcript panel shows true spans; the newest line
-stays on screen long enough to read).
+Each chunk becomes one subtitle line. Its start is real — backdated by the
+chunk's duration to when the speech began — and it stays on screen long enough
+to read, measured from when it arrives. Recognizers may return a chunk as
+several timed segments; those are not split into separate lines, because a
+line dated at its segment's true time is already in the past when the result
+arrives and would never be shown to someone watching live.
 
 ## Roadmap
 

@@ -118,7 +118,10 @@ describe('TranscriptionPipeline', () => {
     expect(pipeline.backend).toBe('wasm');
   });
 
-  it('splits a multi-segment result into true-timed cues, extending the last for display', async () => {
+  it('commits a multi-segment result as one line, so that all of it is shown', async () => {
+    // Committing each segment as its own cue at its true time left all but
+    // the last one dated in the past: listed in the transcript, never on the
+    // overlay of someone watching live.
     const track = new SubtitleTrack();
     const capture = makeFakeCapture();
     const clock = 10_000;
@@ -139,12 +142,14 @@ describe('TranscriptionPipeline', () => {
 
     utterance(capture);
 
-    await vi.waitFor(() => expect(track.cues.length).toBe(2));
-    const start = clock - CHUNK_MS;
-    expect(track.cues[0]).toMatchObject({ text: 'one', startMs: start, endMs: start + 100 });
-    // Last cue keeps its true start but stays on screen for reading time.
-    expect(track.cues[1].startMs).toBe(start + 100);
-    expect(track.cues[1].endMs).toBe(clock + 1800);
+    await vi.waitFor(() => expect(track.cues.length).toBe(1));
+    // From when the speech started until it has been up long enough to read.
+    expect(track.cues[0]).toMatchObject({
+      text: 'one two',
+      startMs: clock - CHUNK_MS,
+      endMs: clock + 1800
+    });
+    expect(track.activeAt(clock)?.text).toBe('one two');
   });
 
   it('measures the reading window from when the cue is committed, so slow translation cannot expire it', async () => {
