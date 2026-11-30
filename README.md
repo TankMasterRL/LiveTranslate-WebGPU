@@ -119,7 +119,7 @@ Two engines in the **Live transcription** panel's _Recognition model_ select:
 
 - **Whisper base** (default, ~150 MB) — OpenAI Whisper via
   [transformers.js](https://huggingface.co/docs/transformers.js), multilingual
-  with auto-detection and per-segment timestamps.
+  with per-segment timestamps.
 - **Nemotron 3.5 streaming** (~790 MB) — NVIDIA's
   [nemotron-3.5-asr-streaming-0.6b](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)
   (the int4 ONNX export from
@@ -134,10 +134,19 @@ Two engines in the **Live transcription** panel's _Recognition model_ select:
   WebAssembly JSPI — Chrome/Edge 137 or later; on older browsers the load
   fails with a message suggesting Whisper instead. Each VAD utterance is fed
   through the model's streaming interface with carried encoder caches, and greedy
-  RNN-T emission frames give cues true timestamps. A _Spoken language_ select
-  (visible when Nemotron is chosen) conditions the model on a locale via its
-  prompt dictionary; _Auto-detect_ lets the model identify the language itself.
+  RNN-T emission frames give cues true timestamps.
   All six model files are integrity-pinned by SHA-256, like the Silero VAD.
+
+The _Spoken language_ select applies to both engines. Nemotron is conditioned
+on the chosen locale through its prompt dictionary, and on _Auto-detect_
+identifies the language itself. Whisper cannot decode without a language (left
+alone, transformers.js decodes everything as English), so on _Auto-detect_ the
+worker works it out from the speech: one extra decoder step reads the model's
+own language prediction. Only confident predictions on utterances of two
+seconds or more count — a one-second fragment of Korean is readily "Turkish" —
+shorter ones inherit the language already established, and once two
+utterances agree detection drops to an occasional re-check. If you know the
+language, choosing it skips detection altogether and is the most reliable.
 
 ### Streaming chunk size
 
@@ -244,16 +253,16 @@ To replay a recording of your own — any WAV file, e.g. cut from the video that
 misbehaves with `ffmpeg -i video.mp4 -ac 1 clip.wav`:
 
 ```bash
-REPLAY_AUDIO=clip.wav REPLAY_LANGUAGE=korean bun run replay
+REPLAY_AUDIO=clip.wav REPLAY_LANGUAGE=ko-KR bun run replay
 ```
 
-| Variable           | Meaning                                                                        |
-| ------------------ | ------------------------------------------------------------------------------ |
-| `REPLAY_AUDIO`     | The recording (WAV, any sample rate, mono or stereo).                          |
-| `REPLAY_VAD`       | `energy` (default, as in the app) or `silero`.                                 |
-| `REPLAY_LANGUAGE`  | Language given to Whisper, e.g. `korean`. Unset is what the app sends today.   |
-| `REPLAY_REFERENCE` | Text file with what is actually said, to get a character error rate.           |
-| `REPLAY_ASR_RTF`   | Model a slower device: seconds of recognition per second of audio (default 0). |
+| Variable           | Meaning                                                                         |
+| ------------------ | ------------------------------------------------------------------------------- |
+| `REPLAY_AUDIO`     | The recording (WAV, any sample rate, mono or stereo).                           |
+| `REPLAY_VAD`       | `energy` (default, as in the app) or `silero`.                                  |
+| `REPLAY_LANGUAGE`  | The panel's _Spoken language_, e.g. `ko-KR`. Unset is the default, auto-detect. |
+| `REPLAY_REFERENCE` | Text file with what is actually said, to get a character error rate.            |
+| `REPLAY_ASR_RTF`   | Model a slower device: seconds of recognition per second of audio (default 0).  |
 
 Every replay leaves its report in `replay-results/<name>/report.txt`
 next to `chunk-*.wav` — the exact audio the recognizer was given, which is the

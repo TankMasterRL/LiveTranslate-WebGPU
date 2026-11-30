@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { whisperLanguage } from '../asr/whisper-language';
 import { CHUNKER_OPTIONS } from '../audio/tuning';
 import {
   createVad,
@@ -17,13 +18,13 @@ import { formatReport, scoreReplay } from './score';
 // Replay any recording through the pipeline — the tool for a clip that
 // misbehaves in the app:
 //
-//   REPLAY_AUDIO=clip.wav REPLAY_LANGUAGE=korean bun run replay
+//   REPLAY_AUDIO=clip.wav REPLAY_LANGUAGE=ko-KR bun run replay
 //
 //   REPLAY_AUDIO      the recording, as a WAV file (any sample rate; stereo is
 //                     downmixed). `ffmpeg -i video.mp4 -ac 1 clip.wav` makes one.
 //   REPLAY_VAD        energy (default, as in the app) or silero
-//   REPLAY_LANGUAGE   language to give Whisper, e.g. korean. Unset is what
-//                     the app sends today.
+//   REPLAY_LANGUAGE   the panel's "Spoken language": a locale or language
+//                     code, e.g. ko-KR. Unset is the default, auto-detect.
 //   REPLAY_REFERENCE  a text file with what is actually said, to get an
 //                     error rate for the transcript
 //   REPLAY_ASR_RTF    model a slower device: seconds of recognition per
@@ -49,7 +50,11 @@ describe.skipIf(!AUDIO)('replay of a recording (REPLAY_AUDIO)', () => {
       if (vadKind === 'silero' && !haveSilero) {
         throw new Error('Silero model not found — run `bun run fetch:models`.');
       }
-      const language = process.env.REPLAY_LANGUAGE || undefined;
+      const spoken = process.env.REPLAY_LANGUAGE || 'auto';
+      const language = whisperLanguage(spoken);
+      if (spoken !== 'auto' && !language) {
+        throw new Error(`REPLAY_LANGUAGE "${spoken}" is not a language Whisper knows.`);
+      }
       const realTimeFactor = Number(process.env.REPLAY_ASR_RTF ?? 0);
       if (!Number.isFinite(realTimeFactor) || realTimeFactor < 0) {
         throw new Error('REPLAY_ASR_RTF must be a non-negative number.');
@@ -75,7 +80,7 @@ describe.skipIf(!AUDIO)('replay of a recording (REPLAY_AUDIO)', () => {
             }
           ]
         : [];
-      const title = `${basename(path)} — ${vadKind} VAD, Whisper language=${language ?? '(none)'}`;
+      const title = `${basename(path)} — ${vadKind} VAD, Whisper language=${language ?? 'auto'}`;
       const report = formatReport(title, trace, scoreReplay(trace, references));
       const dir = writeReplayArtifacts(basename(path).replace(/\.[^.]+$/, ''), report, trace);
       console.log(`${report}\nreport and recognizer input chunks: ${dir}/`);

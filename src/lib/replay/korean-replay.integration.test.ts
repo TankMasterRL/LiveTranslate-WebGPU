@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { whisperLanguage } from '../asr/whisper-language';
 import { CHUNKER_OPTIONS } from '../audio/tuning';
 import type { VadEngineKind } from '../audio/vad';
 import type { AsrEngine } from '../pipeline.svelte';
@@ -214,42 +215,42 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
   });
 
   describe.skipIf(!haveWhisper || !haveSilero)('recognition with Whisper', () => {
-    let hinted: Run;
-    let asShipped: Run;
-    let hintedSilero: Run;
+    let auto: Run;
+    let korean: Run;
+    let koreanSilero: Run;
     beforeAll(async () => {
-      hinted = await replay(
-        'Whisper told Korean, energy VAD',
+      // The app's default: no language given, so Whisper has to detect it.
+      auto = await replay('Whisper on auto-detect, energy VAD', 'energy', await createWhisper());
+      const language = whisperLanguage('ko-KR');
+      korean = await replay(
+        'Whisper set to Korean, energy VAD',
         'energy',
-        await createWhisper('korean')
+        await createWhisper(language)
       );
-      asShipped = await replay(
-        'Whisper as the app runs it, energy VAD',
-        'energy',
-        await createWhisper()
-      );
-      hintedSilero = await replay(
-        'Whisper told Korean, Silero VAD',
+      koreanSilero = await replay(
+        'Whisper set to Korean, Silero VAD',
         'silero',
-        await createWhisper('korean')
+        await createWhisper(language)
       );
     }, 600_000);
 
-    it('transcribes the recording when Whisper is told the speech is Korean', () => {
-      // whisper-base is no Korean specialist: ~0.2 is its level on these clips.
-      expect(hinted.score.cer).toBeLessThan(0.3);
-      const cer = perUtterance(hinted.score, (u) => u.cer.toFixed(2));
-      for (const utterance of hinted.score.utterances) expect(utterance.cer, cer).toBeLessThan(0.5);
-      expect(hinted.trace.error).toBeNull();
+    // whisper-base is no Korean specialist: ~0.2 is its level on these clips.
+    const expectKoreanTranscript = ({ trace, score }: Run) => {
+      expect(score.cer).toBeLessThan(0.3);
+      const cer = perUtterance(score, (u) => u.cer.toFixed(2));
+      for (const utterance of score.utterances) expect(utterance.cer, cer).toBeLessThan(0.5);
+      expect(trace.error).toBeNull();
+    };
+
+    // Regression: transformers.js does not detect the language. Given none
+    // it decodes as English, and Korean speech came out as invented English
+    // sentences (CER 2.0) until WhisperRecognizer did the detecting.
+    it('transcribes Korean with the spoken language left on auto-detect', () => {
+      expectKoreanTranscript(auto);
     });
 
-    // KNOWN DEFECT — the transcript is not Korean at all. The app never gives
-    // Whisper a language (createAsrEngine builds WhisperClient without one),
-    // and transformers.js does not auto-detect: it decodes as English ("No
-    // language specified - defaulting to English"). Korean speech comes out
-    // as invented English sentences.
-    it.fails('transcribes the recording the way the app runs Whisper today', () => {
-      expect(asShipped.score.cer).toBeLessThan(0.3);
+    it('transcribes Korean with the spoken language set to Korean', () => {
+      expectKoreanTranscript(korean);
     });
 
     // KNOWN DEFECT — missing lines. Whisper splits a long chunk into timed
@@ -258,8 +259,8 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
     // the earlier ones — half of a 20s sentence — though the transcript
     // panel lists them.
     it.fails('shows every recognized line on the overlay', () => {
-      const shown = perUtterance(hintedSilero.score, (u) => u.shownFraction.toFixed(2));
-      for (const utterance of hintedSilero.score.utterances) {
+      const shown = perUtterance(koreanSilero.score, (u) => u.shownFraction.toFixed(2));
+      for (const utterance of koreanSilero.score.utterances) {
         expect(utterance.shownFraction, shown).toBe(1);
       }
     });

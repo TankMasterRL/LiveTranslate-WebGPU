@@ -27,6 +27,24 @@ describe('createAsrEngine', () => {
     expect(createWhisper).toHaveBeenCalledOnce();
   });
 
+  it("gives Whisper the spoken language as Whisper's own code", () => {
+    const createWhisper = vi.fn(() => fakeEngine());
+    createAsrEngine(settings({ engine: 'whisper', language: 'ko-KR' }), { createWhisper });
+    expect(createWhisper).toHaveBeenCalledWith({
+      model: 'onnx-community/whisper-base',
+      language: 'ko'
+    });
+  });
+
+  it('leaves the language to Whisper-side detection on auto', () => {
+    const createWhisper = vi.fn(() => fakeEngine());
+    createAsrEngine(settings({ engine: 'whisper', language: 'auto' }), { createWhisper });
+    expect(createWhisper).toHaveBeenCalledWith({
+      model: 'onnx-community/whisper-base',
+      language: undefined
+    });
+  });
+
   it('builds Nemotron with the language hint and chunk size', () => {
     const engine = fakeEngine();
     const createNemotron = vi.fn(() => engine);

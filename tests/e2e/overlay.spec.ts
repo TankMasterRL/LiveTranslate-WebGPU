@@ -63,17 +63,20 @@ test('transcription panel offers whisper and nemotron recognition models', async
   const model = page.getByLabel(/recognition model/i);
   await expect(model).toBeVisible();
   await expect(model).toHaveValue('whisper');
-  // The spoken-language prompt only applies to Nemotron's conditioning.
-  await expect(page.getByLabel(/spoken language/i)).not.toBeVisible();
+  // Both engines take the spoken language; auto-detect is the default.
+  const language = page.getByLabel(/spoken language/i);
+  await expect(language).toHaveValue('auto');
+  await language.selectOption('ko-KR');
 
   await model.selectOption('nemotron');
-  await expect(page.getByLabel(/spoken language/i)).toHaveValue('auto');
+  await expect(language).toHaveValue('ko-KR');
 
-  // The choice persists like the other capture settings. (The panel only
+  // The choices persist like the other capture settings. (The panel only
   // renders once a video is loaded, so load one again after the reload.)
   await page.reload();
   await page.getByRole('button', { name: /load video/i }).click();
   await expect(page.getByLabel(/recognition model/i)).toHaveValue('nemotron');
+  await expect(page.getByLabel(/spoken language/i)).toHaveValue('ko-KR');
 });
 
 test('silero vad loads in the browser without falling back', async ({ page }) => {

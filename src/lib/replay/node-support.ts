@@ -45,7 +45,10 @@ export async function createVad(
   return createSettlingSileroVad(session, SILERO_VAD_OPTIONS);
 }
 
-/** The app's Whisper, on the fetched weights. `language` undefined is what the app sends. */
+/**
+ * The app's Whisper, on the fetched weights. `language` is a Whisper code
+ * (see whisperLanguage); undefined is the app's default, auto-detect.
+ */
 export async function createWhisper(language?: string): Promise<AsrEngine> {
   const { createNodeWhisper } = await import('./whisper-node');
   return createNodeWhisper({ modelRoot: WHISPER_ROOT, language });

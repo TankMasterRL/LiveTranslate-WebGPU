@@ -39,19 +39,17 @@ describe('TranscribePanel', () => {
     expect(options).toEqual(['whisper', 'nemotron']);
   });
 
-  it('hides the spoken-language select while Whisper is active', () => {
-    render(TranscribePanel, { props: { ...baseProps } });
-    expect(screen.queryByLabelText(/spoken language/i)).toBeNull();
-  });
-
-  it('shows the spoken-language select for Nemotron, auto-detect first', () => {
-    render(TranscribePanel, { props: { ...baseProps, asrEngine: 'nemotron' as const } });
-    const select = screen.getByLabelText(/spoken language/i);
-    const options = Array.from(select.querySelectorAll('option')).map((o) => o.value);
-    expect(options[0]).toBe('auto');
-    expect(options).toContain('de-DE');
-    expect(options.length).toBeGreaterThan(30);
-  });
+  it.each(['whisper', 'nemotron'] as const)(
+    'offers the spoken-language select for %s, auto-detect first',
+    (asrEngine) => {
+      render(TranscribePanel, { props: { ...baseProps, asrEngine } });
+      const select = screen.getByLabelText(/spoken language/i);
+      const options = Array.from(select.querySelectorAll('option')).map((o) => o.value);
+      expect(options[0]).toBe('auto');
+      expect(options).toContain('ko-KR');
+      expect(options.length).toBeGreaterThan(30);
+    }
+  );
 
   it('hides the streaming-chunk select while Whisper is active', () => {
     render(TranscribePanel, { props: { ...baseProps } });
