@@ -49,6 +49,10 @@ The encoder's **streaming chunk size** is a runtime knob (`NEMOTRON_CHUNK_SIZES`
 
 In the Korean replay test (`replay/korean-replay.integration.test.ts`), **`it.fails` marks a known defect**: the assertion is the behaviour we want and does not hold yet. A fix makes the test pass, Vitest then fails it for passing, and the `.fails` (and its KNOWN DEFECT comment) is removed in the same change. Everything a scenario computes happens in `beforeAll`, so only the assertion itself can be the reason a pinned test fails.
 
+### The energy VAD's threshold follows the volume
+
+`EnergyVad` (`audio/vad.ts`) does not compare against a fixed RMS: tab capture records at the player's volume, and at −20dB a fixed 0.02 lost 82% of the speech. The configured `threshold` is a ceiling tuned for audio at `referenceLevel`; under it a frame is speech when it is the same fraction of the _scale_ (the loudest recent frame) and at least 3× the noise floor (the quietest frame of the last 5s — this is what keeps a microphone's hiss from becoming speech). The scale shrinks only during sound quieter than it (2s half-life), never during silence, and before any audio has set it the assumed `referenceLevel` gives way within ~250ms of quieter sound. Since the threshold only comes down from the configured value, nothing that was speech before stops being speech; at full volume the Korean recording chunks as it did with the fixed threshold. When testing it with synthetic frames, remember that a level held constant for 5s _is_ the noise floor.
+
 ### Reactivity model
 
 Svelte 5 runes classes live in `.svelte.ts` files (`SubtitleTrack`, `YouTubePlayer`, `TranscriptionPipeline`) exposing `$state` fields behind getters; they are unit-testable in Vitest directly. Components use `$props()`/`$bindable()`/`$derived`. The page persists settings via one `$effect` calling `savePersisted` with `$state.snapshot`.

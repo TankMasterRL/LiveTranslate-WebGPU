@@ -325,6 +325,10 @@ src/lib/
 Two engines in the **Live transcription** panel:
 
 - **Energy (simple)** — RMS threshold with a hangover tail; zero download, default.
+  The threshold follows the volume: it is tuned for a video at full player
+  volume and scales down with quieter audio (a turned-down player, a distant
+  microphone), while staying well above the noise floor so steady hiss is not
+  taken for speech. It never rises above the tuned value.
 - **Silero (neural)** — the Silero VAD v5 ONNX model (~2.3 MB, MIT, downloaded
   from the Hugging Face hub on first use and browser-cached) running on
   onnxruntime-web. The download is verified against a pinned SHA-256 before

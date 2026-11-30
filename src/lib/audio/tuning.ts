@@ -6,7 +6,10 @@ import type { EnergyVadOptions } from './vad';
 // replay tests (src/lib/replay) drive the pipeline with exactly what ships
 // instead of a copy that drifts.
 
-/** Energy VAD: RMS threshold and ~384ms of hangover (12 × 32ms frames). */
+/**
+ * Energy VAD: the RMS threshold for audio at full volume (it follows quieter
+ * audio down — see EnergyVad) and ~384ms of hangover (12 × 32ms frames).
+ */
 export const ENERGY_VAD_OPTIONS: EnergyVadOptions = { threshold: 0.02, hangoverFrames: 12 };
 
 /** Silero VAD: speech-probability threshold and the same hangover. */

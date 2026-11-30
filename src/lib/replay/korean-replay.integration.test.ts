@@ -154,14 +154,17 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
       }
     });
 
-    // KNOWN DEFECT — missing lines. EnergyVad compares each frame's RMS to a
-    // fixed 0.02, and tab capture records at the player's volume: turn the
-    // video down and most of the speech sits under the threshold for good.
-    it.fails('still hears the video when the player volume is turned down', () => {
+    // Regression: EnergyVad compared each frame's RMS to a fixed 0.02, and
+    // tab capture records at the player's volume — turned down 20dB, 82% of
+    // this speech sat under the threshold and never reached the recognizer.
+    // The threshold now follows the volume.
+    it('still hears the video when the player volume is turned down', () => {
       const captured = perUtterance(quiet.score, (u) => u.capturedFraction.toFixed(2));
       for (const utterance of quiet.score.utterances) {
         expect(utterance.capturedFraction, captured).toBeGreaterThan(0.85);
       }
+      // …and cuts it into the same chunks as at full volume.
+      expect(quiet.trace.utterances).toHaveLength(normal.trace.utterances.length);
     });
 
     // KNOWN DEFECT — delayed lines. A chunk reaches the recognizer only once
@@ -222,11 +225,18 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
 
   describe.skipIf(!haveWhisper || !haveSilero)('recognition with Whisper', () => {
     let auto: Run;
+    let autoQuiet: Run;
     let korean: Run;
     let koreanSilero: Run;
     beforeAll(async () => {
       // The app's default: no language given, so Whisper has to detect it.
       auto = await replay('Whisper on auto-detect, energy VAD', 'energy', await createWhisper());
+      autoQuiet = await replay(
+        'Whisper on auto-detect, energy VAD, low volume',
+        'energy',
+        await createWhisper(),
+        koreanRecording(LOW_VOLUME)
+      );
       const language = whisperLanguage('ko-KR');
       korean = await replay(
         'Whisper set to Korean, energy VAD',
@@ -256,6 +266,12 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
     // sentences (CER 2.0) until WhisperRecognizer did the detecting.
     it('transcribes Korean with the spoken language left on auto-detect', () => {
       expectKoreanTranscript(auto);
+    });
+
+    // The defaults end to end, 20dB down: the energy VAD has to hear it and
+    // Whisper, which normalizes its input, has to make the same of it.
+    it('transcribes Korean just as well with the player volume turned down', () => {
+      expectKoreanTranscript(autoQuiet);
     });
 
     it('transcribes Korean with the spoken language set to Korean', () => {
