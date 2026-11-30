@@ -85,9 +85,10 @@
 
   {#if settings.mode === 'local'}
     <p class="sub">
-      Runs entirely in your browser. Auto → English uses a small fast model (~220 MB); other pairs
-      use NLLB-200 (~1.8 GB) — about half that on GPUs without fp16 support. Weights download once
-      and are cached.
+      Runs entirely in your browser. Auto → English uses a small fast model (~220 MB), plus a second
+      one of the same size for Korean, fetched when Korean is first heard — or up front if Korean is
+      the source or spoken language. Other pairs use NLLB-200 (~1.8 GB). Sizes are about half that
+      on GPUs without fp16 support. Weights download once and are cached.
     </p>
   {/if}
 

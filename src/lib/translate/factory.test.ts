@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OpenAITranslator } from './api-translator';
 import { createTranslator, type TranslationSettings } from './factory';
-import type { Translator } from './translator';
+import { AutoEnglishTranslator } from './auto-translator';
+import type { LocalTranslator } from './translator';
 
 const base: TranslationSettings = {
   mode: 'off',
@@ -20,12 +21,47 @@ describe('createTranslator', () => {
     expect(translator).toBeInstanceOf(OpenAITranslator);
   });
 
-  it('builds the local translator from the chosen model', () => {
-    const local: Translator = { translate: async (t) => t };
+  const fakeLocal = (): LocalTranslator => ({
+    translate: async (text) => text,
+    load: async () => {},
+    dispose: () => {}
+  });
+
+  it('builds the local translator from the chosen model when the source is set', () => {
+    const local = fakeLocal();
     const createLocal = vi.fn().mockReturnValue(local);
-    const translator = createTranslator({ ...base, mode: 'local' }, { createLocal });
+    const translator = createTranslator(
+      { ...base, mode: 'local', sourceLang: 'ko' },
+      { createLocal }
+    );
     expect(translator).toBe(local);
-    expect(createLocal).toHaveBeenCalledWith({ ok: true, model: 'Xenova/opus-mt-mul-en' });
+    expect(createLocal).toHaveBeenCalledWith({ ok: true, model: 'Xenova/opus-mt-ko-en' });
+  });
+
+  it('builds a translator that picks the model per line for auto → English', async () => {
+    const createLocal = vi.fn(fakeLocal);
+    const translator = createTranslator({ ...base, mode: 'local' }, { createLocal });
+    expect(translator).toBeInstanceOf(AutoEnglishTranslator);
+
+    await (translator as AutoEnglishTranslator).load();
+    expect(createLocal).toHaveBeenCalledExactlyOnceWith({
+      ok: true,
+      model: 'Xenova/opus-mt-mul-en'
+    });
+  });
+
+  it('tells that translator the spoken language, so it loads the right model first', async () => {
+    const createLocal = vi.fn(fakeLocal);
+    const translator = createTranslator(
+      { ...base, mode: 'local' },
+      { createLocal, spokenLanguage: 'ko-KR' }
+    );
+
+    await (translator as AutoEnglishTranslator).load();
+    expect(createLocal).toHaveBeenCalledExactlyOnceWith({
+      ok: true,
+      model: 'Xenova/opus-mt-ko-en'
+    });
   });
 
   it('throws with the reason when the local language combo is invalid', () => {

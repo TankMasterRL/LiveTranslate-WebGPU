@@ -42,7 +42,8 @@ overlay is a sibling element positioned over the player; timing comes from the
 ## Requirements
 
 - A **WebGPU-capable browser** (Chrome/Edge; Firefox Nightly / Safari TP). Without
-  WebGPU the app falls back to WASM (slower). The UI shows which backend is active.
+  WebGPU the app falls back to WASM (slower: quantized weights on a single thread).
+  The UI shows which backend is active.
   The Nemotron engine additionally needs WebAssembly JSPI (Chrome/Edge 137+).
 - First run downloads the model weights from Hugging Face — Whisper (or
   Nemotron if selected), plus the Silero VAD and translation models if you
@@ -78,8 +79,11 @@ The whole test suite — `svelte-check`, the Vitest unit/component tests
 (including the real-model Silero ONNX integration test), and the Playwright
 e2e suite — is packaged into a container (`Dockerfile.test`, based on the
 official Playwright image pinned to the `@playwright/test` version in the
-lockfile). The image downloads the Silero model into `.model-cache/` at build
-time, since no model files are stored in the repo:
+lockfile). The image downloads the Silero model and the q8 weights of Whisper
+and the Korean→English translation model into `.model-cache/` at build time,
+since no model files are stored in the repo; the Korean speech clips of the
+[recording replay](#replaying-a-recording) come with the checkout through Git
+LFS (`git lfs pull`):
 
 ```bash
 bun run test:docker   # docker build -f Dockerfile.test … && docker run --rm --ipc=host …
@@ -87,8 +91,10 @@ bun run test:docker   # docker build -f Dockerfile.test … && docker run --rm -
 
 CI (`.github/workflows/ci.yml`) builds and runs this same container on every
 PR commit and on pushes to the mainline, so the test environment is identical
-locally and in CI. Runners have no GPU: real Whisper/translation inference
-remains manual verification (see above).
+locally and in CI. Runners have no GPU, so what CI exercises for real is the
+WASM fallback: Whisper's q8 weights load in headless Chromium, and on Node's CPU
+runtime the replay recording is transcribed and translated into English.
+Whisper and translation on WebGPU remain manual verification (see above).
 
 ## Getting started
 
@@ -116,8 +122,7 @@ settings persist across visits via localStorage.
 Two engines in the **Live transcription** panel's _Recognition model_ select:
 
 - **Whisper base** (default, ~150 MB) — OpenAI Whisper via
-  [transformers.js](https://huggingface.co/docs/transformers.js), multilingual
-  with auto-detection and per-segment timestamps.
+  [transformers.js](https://huggingface.co/docs/transformers.js), multilingual.
 - **Nemotron 3.5 streaming** (~790 MB) — NVIDIA's
   [nemotron-3.5-asr-streaming-0.6b](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)
   (the int4 ONNX export from
@@ -130,12 +135,21 @@ Two engines in the **Live transcription** panel's _Recognition model_ select:
   per-token GPU round-trips. On WebGPU the worker uses onnxruntime-web's
   native WebGPU execution provider (`onnxruntime-web/jspi`), which needs
   WebAssembly JSPI — Chrome/Edge 137 or later; on older browsers the load
-  fails with a message suggesting Whisper instead. Each VAD utterance is fed
-  through the model's streaming interface with carried encoder caches, and greedy
-  RNN-T emission frames give cues true timestamps. A _Spoken language_ select
-  (visible when Nemotron is chosen) conditions the model on a locale via its
-  prompt dictionary; _Auto-detect_ lets the model identify the language itself.
+  fails with a message suggesting Whisper instead. Each chunk of speech is fed
+  through the model's streaming interface with carried encoder caches and
+  decoded greedily.
   All six model files are integrity-pinned by SHA-256, like the Silero VAD.
+
+The _Spoken language_ select applies to both engines. Nemotron is conditioned
+on the chosen locale through its prompt dictionary, and on _Auto-detect_
+identifies the language itself. Whisper cannot decode without a language (left
+alone, transformers.js decodes everything as English), so on _Auto-detect_ the
+worker works it out from the speech: one extra decoder step reads the model's
+own language prediction. Only confident predictions on utterances of two
+seconds or more count — a one-second fragment of Korean is readily "Turkish" —
+shorter ones inherit the language already established, and once two
+utterances agree detection drops to an occasional re-check. If you know the
+language, choosing it skips detection altogether and is the most reliable.
 
 ### Streaming chunk size
 
@@ -172,10 +186,15 @@ utterance at 560 ms and pins itself there for the rest of the session.
 Three modes in the **Translation** panel (default: off, transcribe-only):
 
 - **Local model (WebGPU)** — translation runs entirely in your browser:
-  - _Auto → English_ uses `Xenova/opus-mt-mul-en` (fast, any source).
+  - _Auto → English_ uses `Xenova/opus-mt-mul-en` (fast, most sources) and picks
+    the model line by line: that model cannot read Korean at all, so Korean
+    lines — recognized by their script — go to `Xenova/opus-mt-ko-en`, a
+    dedicated model of the same size. It is fetched when Korean is first heard
+    (lines show untranslated until it is ready), or up front if _Spoken
+    language_ is set to Korean.
+  - _Korean → English_ uses `Xenova/opus-mt-ko-en` directly.
   - Any other pair uses `Xenova/nllb-200-distilled-600M` (12 curated languages)
-    and needs an explicit source language — Whisper doesn't reliably report what
-    it heard.
+    and needs an explicit source language.
   - Precision follows the GPU: **fp16 on WebGPU** when the adapter supports
     `shader-f16` (~220 MB opus-mt / ~1.8 GB NLLB), otherwise **q8 on WASM**
     (~110 MB / ~900 MB). q8 never runs on WebGPU: its quantized matmuls have no
@@ -203,6 +222,11 @@ WebGPU/Worker/AudioContext wiring is exercised by e2e + manual verification.
 bun run fetch:models  # download Silero into .model-cache/ (gitignored) for the
                       # real-model integration test and the offline e2e test;
                       # both skip themselves when it's absent
+git lfs pull          # the Korean speech clips of the recording replay (Git LFS)
+bun run fetch:whisper # Whisper's q8 weights (~77 MB): real recognition in the replay,
+                      # and the e2e test of the WASM fallback
+bun run fetch:translation # the Korean→English model (~120 MB): real translation
+                      # in the replay
 bun run test          # Vitest unit + component tests (not `bun test`)
 bun run test:e2e      # Playwright (YouTube API stubbed — no network)
 bun run check         # svelte-check
@@ -213,6 +237,68 @@ bun run screenshot    # regenerate the README screenshot from the built app
 The screenshot above is generated (`scripts/readme-screenshot.mjs` drives the
 built app with the same stubbed YouTube API as the e2e suite) — rerun
 `bun run screenshot` and commit the result whenever the UI's appearance changes.
+
+### Replaying a recording
+
+Subtitles that arrive late, or never, are hard to debug in a live tab. The
+replay harness (`src/lib/replay/`) plays a recording through the real pipeline
+— capture framing, VAD, chunker, Whisper, cue alignment, subtitle track — on a
+simulated media clock, and reports what became of the speech: how much of it
+reached the recognizer, how well it was recognized, how old each line was when
+it was committed, and how long the overlay actually showed it. Whisper runs on
+Node's CPU runtime with the same model and decode call as the browser worker,
+so none of this needs a GPU.
+
+`bun run test` includes a replay of a 62-second Korean recording: four
+[FLEURS](https://huggingface.co/datasets/google/fleurs) clips (CC BY 4.0) with
+known transcripts and utterance timings, kept in Git LFS under
+`tests/fixtures/speech/ko/` and pinned in `tests/fixtures/korean-speech.json`.
+A test marked `it.fails` there is a **known defect**: it states the behaviour
+we want, fails today, and says why — when a fix lands, the test starts passing
+and Vitest asks for the `.fails` to be removed. (None are open at the moment.)
+The capture tests run once
+`git lfs pull` and `fetch:models` have; the recognition tests also need
+`fetch:whisper`, and the translation tests `fetch:translation`. CI has all four.
+
+To replay a recording of your own — any WAV file, e.g. cut from the video that
+misbehaves with `ffmpeg -i video.mp4 -ac 1 clip.wav`:
+
+```bash
+REPLAY_AUDIO=clip.wav REPLAY_LANGUAGE=ko-KR bun run replay
+```
+
+| Variable           | Meaning                                                                         |
+| ------------------ | ------------------------------------------------------------------------------- |
+| `REPLAY_AUDIO`     | The recording (WAV, any sample rate, mono or stereo).                           |
+| `REPLAY_VAD`       | `energy` (default, as in the app) or `silero`.                                  |
+| `REPLAY_LANGUAGE`  | The panel's _Spoken language_, e.g. `ko-KR`. Unset is the default, auto-detect. |
+| `REPLAY_REFERENCE` | Text file with what is actually said, to get a character error rate.            |
+| `REPLAY_ASR_RTF`   | Model a slower device: seconds of recognition per second of audio (default 0).  |
+
+Every replay leaves its report in `replay-results/<name>/report.txt`
+next to `chunk-*.wav` — the exact audio the recognizer was given, which is the
+quickest way to tell a capture problem from a recognition problem. Set
+`REPLAY_VERBOSE=1` to print the Korean test's reports as well. Reading one:
+
+- **captured** — share of the speech that reached the recognizer at all. Low
+  means the VAD or chunker dropped it.
+- **onset cut** — how far into an utterance its first chunk began. Above zero,
+  the recognizer never heard the start of the first word.
+- **CER** — character error rate against the reference (0 is perfect; above 1
+  means mostly invented text).
+- **lag** — how old a cue's first words were when it was committed.
+- **shown** — how long the overlay displayed a cue to someone watching live.
+  Zero means it was committed after its time span had already passed.
+
+The Korean test also writes its recording to
+`replay-results/korean-recording.wav`. To watch the same audio go through the
+real app on WebGPU, start Chrome with it as the microphone and pick the
+_Microphone_ audio source:
+
+```bash
+chrome --use-fake-ui-for-media-stream --use-fake-device-for-media-stream \
+  --use-file-for-fake-audio-capture="$PWD/replay-results/korean-recording.wav"
+```
 
 ## Project layout
 
@@ -230,6 +316,8 @@ src/lib/
   youtube/    IFrame Player API wrapper, URL parsing, embed component
   ui/         SubtitleOverlay, Controls, TranscribePanel, TranslatePanel,
               TranscriptList, themes
+  replay/     test tooling: play a recording through the pipeline on a
+              simulated clock and score capture, accuracy, lag and display
   pipeline.svelte.ts   reactive orchestrator wiring it all together
 ```
 
@@ -238,6 +326,10 @@ src/lib/
 Two engines in the **Live transcription** panel:
 
 - **Energy (simple)** — RMS threshold with a hangover tail; zero download, default.
+  The threshold follows the volume: it is tuned for a video at full player
+  volume and scales down with quieter audio (a turned-down player, a distant
+  microphone), while staying well above the noise floor so steady hiss is not
+  taken for speech. It never rises above the tuned value.
 - **Silero (neural)** — the Silero VAD v5 ONNX model (~2.3 MB, MIT, downloaded
   from the Hugging Face hub on first use and browser-cached) running on
   onnxruntime-web. The download is verified against a pinned SHA-256 before
@@ -245,10 +337,26 @@ Two engines in the **Live transcription** panel:
   Much better at telling speech from music/noise. If it fails to load, the
   app falls back to the energy VAD with a notice.
 
-Cue timestamps are real: utterance start is backdated by the captured chunk's
-duration, and Whisper's per-segment timestamps split long utterances into
-correctly-timed lines (the transcript panel shows true spans; the newest line
-stays on screen long enough to read).
+Speech is recognized a chunk at a time, and a line cannot appear before its
+chunk has ended — so chunks are kept short. Once one is 2.5 s long it ends at
+the next pause in the speech (160 ms of quiet, acted on once the speaker has
+gone on for half a second, so a sentence that ends just after a pause stays
+whole), and at 7 s regardless, at the quietest moment available. On the test
+recording that keeps every line within 5.5 s of its first word, before
+recognition time; waiting for each sentence to end left them 10–19 s behind.
+
+A chunk also reaches back: it opens with the 320 ms of audio from just before
+the VAD fired. A VAD only reacts once a sound is under way, so a chunk that
+starts where it fired is missing the opening of its first word — 40–100 ms
+with Silero on the test recording, 260 ms with the volume turned down — and
+the recognizer then garbles that word, or invents the phrase.
+
+Each chunk becomes one subtitle line. Its start is real — backdated to where
+the VAD heard the speech begin (the lead-in is for the recognizer only) — and it stays on screen long enough
+to read, measured from when it arrives. Recognizers may return a chunk as
+several timed segments; those are not split into separate lines, because a
+line dated at its segment's true time is already in the past when the result
+arrives and would never be shown to someone watching live.
 
 ## Roadmap
 

@@ -3,7 +3,7 @@ import { SpeechChunker, type SpeechChunkerOptions } from './audio/chunker';
 import { requestAudioStream, type CaptureKind } from './audio/source';
 import { EnergyVad, rms, type EnergyVadOptions, type Vad } from './audio/vad';
 import { detectWebGPU, type WebGPUSupport } from './asr/webgpu';
-import { segmentsToCues, utteranceToCue } from './asr/align';
+import { utteranceToCue } from './asr/align';
 import type { AsrResult } from './asr/transcript';
 import { displayText } from './subtitles/cue';
 import { cueDisplayMs } from './subtitles/duration';
@@ -54,6 +54,12 @@ export interface PipelineDeps {
   vad?: Vad;
   vadOptions?: EnergyVadOptions;
   chunkerOptions?: SpeechChunkerOptions;
+  /**
+   * Observes each chunk as it is handed to the recognizer, with the span of
+   * the media timeline its audio covers. For diagnostics — the recording
+   * replay harness traces capture with it; the pipeline does not need it.
+   */
+  onChunk?: (chunk: { audio: Float32Array; startMs: number; endMs: number }) => void;
   // Seams — overridden in tests, defaulted for the browser.
   detect?: () => Promise<WebGPUSupport>;
   requestStream?: (kind: CaptureKind) => Promise<MediaStream>;
@@ -141,26 +147,39 @@ export class TranscriptionPipeline {
 
   async stop(): Promise<void> {
     const tail = this.#chunker.flush();
+    const leadSamples = this.#chunker.leadSamples;
     await this.#capture?.stop();
     this.#capture = null;
     this.#vad.reset();
     this.level = 0;
     this.status = 'idle';
-    if (tail) void this.#handleChunk(tail);
+    if (tail) void this.#handleChunk(tail, 0, leadSamples);
   }
 
   #onFrame(frame: Float32Array): void {
     this.level = rms(frame);
     const active = this.#vad.process(frame);
     const chunk = this.#chunker.push(frame, active);
-    if (chunk) void this.#handleChunk(chunk);
+    if (chunk) {
+      void this.#handleChunk(chunk, this.#chunker.heldSamples, this.#chunker.leadSamples);
+    }
   }
 
-  async #handleChunk(chunk: Float32Array): Promise<void> {
-    // The chunk was captured over the preceding durationMs, so the utterance
-    // began that far before "now" on the media timeline.
-    const emissionMs = this.#deps.nowMs();
-    const durationMs = Math.round((chunk.length / this.#sampleRate) * 1000);
+  /**
+   * @param heldSamples Audio captured after the chunk ended that the chunker
+   *   is keeping for the next one (it cuts at a pause only once the speech
+   *   has gone on past it).
+   * @param leadSamples How much of the chunk's head is pre-roll: audio from
+   *   before the VAD fired, there for the recognizer's sake.
+   */
+  async #handleChunk(chunk: Float32Array, heldSamples = 0, leadSamples = 0): Promise<void> {
+    // The chunk was captured over the durationMs before it ended, so the
+    // utterance began that far before its end on the media timeline — and it
+    // ended "now" less whatever was captured since.
+    const toMs = (samples: number) => Math.round((samples / this.#sampleRate) * 1000);
+    const durationMs = toMs(chunk.length);
+    const endedMs = this.#deps.nowMs() - toMs(heldSamples);
+    this.#deps.onChunk?.({ audio: chunk, startMs: endedMs - durationMs, endMs: endedMs });
 
     let result: AsrResult;
     try {
@@ -178,13 +197,16 @@ export class TranscriptionPipeline {
       this.#asrNotice = result.notice;
     }
 
-    // With a translator the utterance becomes one cue, translated as a
-    // whole: models translate sentences, not Whisper's timestamp fragments.
-    const align = { utteranceStartMs: emissionMs - durationMs, utteranceDurationMs: durationMs };
-    const translating = this.#translator !== null;
-    const whole = translating ? utteranceToCue(result, align) : null;
-    const cues = translating ? (whole ? [whole] : []) : segmentsToCues(result, align);
-    if (cues.length === 0) return;
+    // One cue per chunk, whatever segments the recognizer split it into: a
+    // cue per segment at its true time would be in the past already, and so
+    // never shown — see utteranceToCue. It spans the speech, not the pre-roll
+    // the chunk opens with.
+    const speechMs = durationMs - toMs(leadSamples);
+    const cue = utteranceToCue(result, {
+      utteranceStartMs: endedMs - speechMs,
+      utteranceDurationMs: speechMs
+    });
+    if (!cue) return;
 
     // Recognition recovered: retract a stale engine diagnostic (but never a
     // notice someone else owns, like the WASM-fallback message).
@@ -193,22 +215,21 @@ export class TranscriptionPipeline {
       this.#asrNotice = null;
     }
 
-    if (whole) whole.translation = await this.#translate(whole.text);
+    // Translated whole: models translate sentences, not fragments.
+    if (this.#translator !== null) cue.translation = await this.#translate(cue.text);
 
-    // Earlier segments keep their true (past) spans for the transcript; the
-    // last one also stays on screen long enough to read — sized by what is
-    // actually shown (the translation when present), and measured from now,
-    // when it is committed: ASR and translation latency must not eat into
-    // the reading time, or a slow enough line is committed already expired
-    // and never appears on the overlay at all.
+    // The cue keeps its true start, and stays on screen long enough to read
+    // — sized by what is actually shown (the translation when present), and
+    // measured from now, when it is committed: ASR and translation latency
+    // must not eat into the reading time, or a slow enough line is committed
+    // already expired and never appears on the overlay at all.
     const committedMs = this.#deps.nowMs();
-    const last = cues[cues.length - 1];
-    last.endMs =
+    cue.endMs =
       this.#fixedDisplayMs !== undefined
         ? committedMs + this.#fixedDisplayMs
-        : Math.max(last.endMs, committedMs + cueDisplayMs(displayText(last)));
+        : Math.max(cue.endMs, committedMs + cueDisplayMs(displayText(cue)));
 
-    for (const cue of cues) this.#deps.track.commit(cue);
+    this.#deps.track.commit(cue);
   }
 
   /**

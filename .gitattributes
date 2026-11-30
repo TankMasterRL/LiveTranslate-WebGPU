@@ -1,0 +1,2 @@
+# Test audio lives in Git LFS (run `git lfs pull` after cloning).
+tests/fixtures/speech/**/*.wav filter=lfs diff=lfs merge=lfs -text

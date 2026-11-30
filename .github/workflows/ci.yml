@@ -12,7 +12,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # lfs: the recording replay test's speech clips (tests/fixtures/speech/)
+      # are Git LFS objects; without them it skips itself.
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       # The container is the canonical test environment: type-check, unit and
       # component tests (including the real-model Silero integration test),

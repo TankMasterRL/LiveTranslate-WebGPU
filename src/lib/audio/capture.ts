@@ -1,5 +1,4 @@
-import { FrameAccumulator } from './frames';
-import { resampleLinear } from './resample';
+import { CaptureFramer } from './capture-framer';
 import workletUrl from './pcm-worklet.js?url';
 
 export interface AudioCaptureOptions {
@@ -15,20 +14,22 @@ export interface AudioCaptureOptions {
  * Pulls PCM from a MediaStream through an AudioWorklet, downmixes to mono,
  * resamples to 16 kHz, and emits fixed-size frames — the browser analog of
  * LiveTranslate's 32ms WASAPI chunking. Requires a real AudioContext, so it is
- * exercised via manual/e2e verification rather than unit tests.
+ * exercised via manual/e2e verification rather than unit tests; the signal
+ * path itself (resample + framing) lives in CaptureFramer, which is.
  */
 export class AudioCapture {
   #ctx: AudioContext | null = null;
   #node: AudioWorkletNode | null = null;
   #source: MediaStreamAudioSourceNode | null = null;
   #sink: GainNode | null = null;
-  readonly #accumulator: FrameAccumulator;
+  #framer: CaptureFramer | null = null;
   readonly #targetRate: number;
+  readonly #frameSize: number;
   readonly #onFrame: (frame: Float32Array) => void;
 
   constructor(options: AudioCaptureOptions) {
     this.#targetRate = options.targetSampleRate ?? 16_000;
-    this.#accumulator = new FrameAccumulator(options.frameSize ?? 512);
+    this.#frameSize = options.frameSize ?? 512;
     this.#onFrame = options.onFrame;
   }
 
@@ -38,13 +39,17 @@ export class AudioCapture {
     await ctx.audioWorklet.addModule(workletUrl);
     if (ctx.state === 'suspended') await ctx.resume();
 
-    const inputRate = ctx.sampleRate;
+    const framer = new CaptureFramer({
+      inputRate: ctx.sampleRate,
+      targetRate: this.#targetRate,
+      frameSize: this.#frameSize
+    });
+    this.#framer = framer;
     const source = ctx.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(ctx, 'pcm-worklet');
 
     node.port.onmessage = (event: MessageEvent<Float32Array>) => {
-      const resampled = resampleLinear(event.data, inputRate, this.#targetRate);
-      for (const frame of this.#accumulator.push(resampled)) this.#onFrame(frame);
+      for (const frame of framer.push(event.data)) this.#onFrame(frame);
     };
 
     // A muted sink keeps the graph pulling without any audible output.
@@ -64,7 +69,8 @@ export class AudioCapture {
     this.#node?.disconnect();
     this.#sink?.disconnect();
     if (this.#node) this.#node.port.onmessage = null;
-    this.#accumulator.reset();
+    this.#framer?.reset();
+    this.#framer = null;
     await this.#ctx?.close();
     this.#ctx = null;
     this.#node = null;

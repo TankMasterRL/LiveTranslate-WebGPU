@@ -97,17 +97,17 @@
       </select>
     </label>
 
-    {#if asrEngine === 'nemotron'}
-      <label>
-        <span>Spoken language</span>
-        <select bind:value={asrLanguage} disabled={busy}>
-          <option value="auto">Auto-detect</option>
-          {#each NEMOTRON_LOCALES as locale (locale.code)}
-            <option value={locale.code}>{locale.label}</option>
-          {/each}
-        </select>
-      </label>
+    <label>
+      <span>Spoken language</span>
+      <select bind:value={asrLanguage} disabled={busy}>
+        <option value="auto">Auto-detect</option>
+        {#each NEMOTRON_LOCALES as locale (locale.code)}
+          <option value={locale.code}>{locale.label}</option>
+        {/each}
+      </select>
+    </label>
 
+    {#if asrEngine === 'nemotron'}
       <label>
         <span>Streaming chunk</span>
         <select bind:value={asrChunkMs} disabled={busy}>

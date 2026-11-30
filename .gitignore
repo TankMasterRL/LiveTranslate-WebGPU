@@ -17,6 +17,7 @@ Thumbs.db
 # Test / tooling artifacts
 /.model-cache/
 /test-results/
+/replay-results/
 /playwright-report/
 /playwright/.cache/
 /coverage/

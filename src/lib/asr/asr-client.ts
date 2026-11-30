@@ -3,7 +3,10 @@ import { AsrWorkerClient } from './worker-asr-client';
 export interface WhisperClientOptions {
   /** Hugging Face model id. Defaults to a multilingual whisper-base. */
   model?: string;
-  /** Language hint passed to Whisper (undefined = auto-detect). */
+  /**
+   * Whisper language code, e.g. "ko" (see whisperLanguage). Undefined has
+   * the worker detect the language from the speech itself.
+   */
   language?: string;
 }
 

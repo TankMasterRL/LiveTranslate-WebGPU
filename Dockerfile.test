@@ -1,7 +1,8 @@
 # Hermetic test runner: type-check (svelte-check), unit/component tests
 # (Vitest, includes the real-model Silero ONNX integration test — the model is
 # fetched into .model-cache/ at image build time; no model files live in the
-# repo), and the Playwright e2e suite, all in one image.
+# repo — and the Korean recording replay, whose speech clips come with the
+# checkout through Git LFS), and the Playwright e2e suite, all in one image.
 #
 # The base image version MUST match the @playwright/test version in bun.lock —
 # the image ships the exact browser builds that library version expects, so no
@@ -24,6 +25,18 @@ RUN bun install --frozen-lockfile
 COPY scripts/fetch-silero.mjs scripts/
 RUN node scripts/fetch-silero.mjs
 
+# Whisper's q8 weights (~77MB) and the Korean→English translation model's
+# (~120MB), their own layers too: what the app runs on its WASM fallback. With
+# them the image covers that path for real — the e2e test that loads Whisper in
+# the browser without WebGPU, and the recording replay's recognition and
+# translation tests on Node's CPU runtime.
+COPY scripts/hub-fetch.mjs scripts/fetch-whisper.mjs scripts/
+RUN node scripts/fetch-whisper.mjs
+COPY scripts/fetch-translation.mjs scripts/
+RUN node scripts/fetch-translation.mjs
+
+# The replay's speech clips (tests/fixtures/speech/, Git LFS) arrive with COPY
+# below — the build context must be an LFS checkout, or the replay skips itself.
 COPY . .
 
 # The e2e webServer builds the app and serves it on :4173 internally, so this

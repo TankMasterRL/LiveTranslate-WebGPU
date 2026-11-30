@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { join } from 'node:path';
+import { expect, test, type Route } from '@playwright/test';
+import { WHISPER_MODEL } from '../../src/lib/asr/factory';
 import { sileroModelUrl } from '../../src/lib/audio/silero-model';
 import { YT_STUB } from './yt-stub.js';
 
@@ -63,17 +65,20 @@ test('transcription panel offers whisper and nemotron recognition models', async
   const model = page.getByLabel(/recognition model/i);
   await expect(model).toBeVisible();
   await expect(model).toHaveValue('whisper');
-  // The spoken-language prompt only applies to Nemotron's conditioning.
-  await expect(page.getByLabel(/spoken language/i)).not.toBeVisible();
+  // Both engines take the spoken language; auto-detect is the default.
+  const language = page.getByLabel(/spoken language/i);
+  await expect(language).toHaveValue('auto');
+  await language.selectOption('ko-KR');
 
   await model.selectOption('nemotron');
-  await expect(page.getByLabel(/spoken language/i)).toHaveValue('auto');
+  await expect(language).toHaveValue('ko-KR');
 
-  // The choice persists like the other capture settings. (The panel only
+  // The choices persist like the other capture settings. (The panel only
   // renders once a video is loaded, so load one again after the reload.)
   await page.reload();
   await page.getByRole('button', { name: /load video/i }).click();
   await expect(page.getByLabel(/recognition model/i)).toHaveValue('nemotron');
+  await expect(page.getByLabel(/spoken language/i)).toHaveValue('ko-KR');
 });
 
 test('silero vad loads in the browser without falling back', async ({ page }) => {
@@ -108,6 +113,56 @@ test('silero vad loads in the browser without falling back', async ({ page }) =>
 
   // The one failure that must NOT happen: the Silero ONNX session.
   await expect(page.getByText(/silero vad failed/i)).not.toBeVisible();
+});
+
+test('whisper loads on the WASM fallback and starts listening', async ({ page }) => {
+  // Headless Chromium has no WebGPU adapter, so this is the fallback path a
+  // browser without WebGPU takes: Whisper's q8 weights on onnxruntime-web's
+  // WASM backend. Like the Silero test, the hub is unreachable here, so serve
+  // the weights from the local fetch cache (`bun run fetch:whisper`; skipped
+  // when absent) at the URLs the worker requests, and the onnxruntime-web
+  // runtime — which transformers.js loads from a CDN — from node_modules.
+  const hub = process.env.HUB_MODEL_DIR ?? '.model-cache/hub';
+  test.skip(
+    !existsSync(join(hub, WHISPER_MODEL, 'onnx/decoder_model_merged_quantized.onnx')),
+    `no whisper weights in ${hub} — run \`bun run fetch:whisper\``
+  );
+  test.setTimeout(180_000);
+  const serve = (route: Route, file: string, contentType: string) =>
+    existsSync(file)
+      ? route.fulfill({
+          body: readFileSync(file),
+          contentType,
+          headers: { 'access-control-allow-origin': '*' }
+        })
+      : route.abort();
+  await page.route(/huggingface\.co/, (route) => {
+    const match = /huggingface\.co\/(.+?)\/resolve\/[^/]+\/(.+)$/.exec(route.request().url());
+    return match
+      ? serve(route, join(hub, match[1], match[2]), 'application/octet-stream')
+      : route.abort();
+  });
+  await page.route(/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@/, (route) => {
+    const file = route.request().url().split('/dist/')[1];
+    return serve(
+      route,
+      join('node_modules/onnxruntime-web/dist', file),
+      file.endsWith('.wasm') ? 'application/wasm' : 'text/javascript'
+    );
+  });
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /load video/i }).click();
+  await page.getByLabel(/audio source/i).selectOption('microphone');
+  await page.getByRole('button', { name: /start transcription/i }).click();
+
+  // A terminal state: listening, or an error — the session-creation failure
+  // this guards against surfaced as the latter.
+  const listening = page.getByText(/listening — speak/i);
+  await expect(listening.or(page.getByRole('alert').filter({ hasText: /./ }))).toBeVisible({
+    timeout: 150_000
+  });
+  await expect(listening).toBeVisible();
 });
 
 test('rejects input with no video id', async ({ page }) => {

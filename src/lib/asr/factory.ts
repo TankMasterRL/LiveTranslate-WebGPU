@@ -1,15 +1,17 @@
 import type { AsrEngine } from '../pipeline.svelte';
-import { WhisperClient } from './asr-client';
+import { WhisperClient, type WhisperClientOptions } from './asr-client';
 import { NemotronClient, type NemotronClientOptions } from './nemotron-client';
 import { DEFAULT_NEMOTRON_CHUNK, type NemotronChunkSetting } from './nemotron/chunk-size';
+import { whisperLanguage } from './whisper-language';
 
 export type AsrEngineKind = 'whisper' | 'nemotron';
 
 export interface AsrSettings {
   engine: AsrEngineKind;
   /**
-   * Spoken-language hint ('auto' = detect). Consumed by Nemotron's prompt
-   * conditioning; Whisper always auto-detects.
+   * Spoken language as a locale from the panel's select, or 'auto' to have
+   * the engine detect it. Nemotron takes it as its prompt conditioning,
+   * Whisper as its language token (reduced to Whisper's code).
    */
   language: string;
   /**
@@ -25,11 +27,12 @@ export const DEFAULT_ASR_SETTINGS: AsrSettings = {
   nemotronChunkMs: DEFAULT_NEMOTRON_CHUNK
 };
 
-const WHISPER_MODEL = 'onnx-community/whisper-base';
+/** The Whisper checkpoint the app runs (also what the replay tests fetch). */
+export const WHISPER_MODEL = 'onnx-community/whisper-base';
 
 export interface AsrFactoryDeps {
   /** Seams so tests can avoid constructing real Web Workers. */
-  createWhisper?: () => AsrEngine;
+  createWhisper?: (options: WhisperClientOptions) => AsrEngine;
   createNemotron?: (options: NemotronClientOptions) => AsrEngine;
 }
 
@@ -37,8 +40,8 @@ export interface AsrFactoryDeps {
 export function createAsrEngine(settings: AsrSettings, deps: AsrFactoryDeps = {}): AsrEngine {
   switch (settings.engine) {
     case 'whisper': {
-      const create = deps.createWhisper ?? (() => new WhisperClient({ model: WHISPER_MODEL }));
-      return create();
+      const create = deps.createWhisper ?? ((options) => new WhisperClient(options));
+      return create({ model: WHISPER_MODEL, language: whisperLanguage(settings.language) });
     }
     case 'nemotron': {
       const language = settings.language === 'auto' ? undefined : settings.language;

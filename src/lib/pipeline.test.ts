@@ -76,6 +76,65 @@ describe('TranscriptionPipeline', () => {
     expect(track.cues[0].endMs).toBe(clock + 4000);
   });
 
+  it('times a chunk cut at a pause from where it ended, not from when it was emitted', async () => {
+    // With a target duration the chunker ends a chunk in a pause, but only
+    // once 500ms of further speech have confirmed it — audio it holds back
+    // for the next chunk. The cue must not be dated as if it ended "now".
+    const track = new SubtitleTrack();
+    const capture = makeFakeCapture();
+    const chunks: Array<{ startMs: number; endMs: number; samples: number }> = [];
+    const pipeline = new TranscriptionPipeline({
+      ...baseDeps(track, capture),
+      nowMs: () => 10_000,
+      displayMs: 4000,
+      asr: asrOf(() => ({ text: 'hola' })),
+      vad: { process: () => true, reset: () => {} },
+      chunkerOptions: { sampleRate: 16_000, minSpeechMs: 100, targetDurationMs: 300 },
+      onChunk: ({ audio, startMs, endMs }) => chunks.push({ startMs, endMs, samples: audio.length })
+    });
+    await pipeline.start('microphone');
+
+    // 50ms frames: 400ms of speech, a 200ms pause, then 500ms more speech.
+    const frame = (level: number) => new Float32Array(800).fill(level);
+    for (let i = 0; i < 8; i++) capture.frame(frame(0.5));
+    for (let i = 0; i < 4; i++) capture.frame(frame(0.001));
+    for (let i = 0; i < 10; i++) capture.frame(frame(0.5));
+
+    await vi.waitFor(() => expect(track.cues.length).toBe(1));
+    // The chunk is the first 600ms; it ended 500ms before it was emitted.
+    expect(chunks).toEqual([{ startMs: 8900, endMs: 9500, samples: 9600 }]);
+    expect(track.cues[0].startMs).toBe(8900);
+  });
+
+  it('gives the recognizer the audio from just before the speech, and starts the cue at the speech', async () => {
+    // The chunker's pre-roll: a VAD fires only once a sound is under way, so
+    // the chunk opens with what came just before. That lead is for the
+    // recognizer — the line itself still begins where the speech was heard.
+    const track = new SubtitleTrack();
+    const capture = makeFakeCapture();
+    const chunks: Array<{ startMs: number; endMs: number; samples: number }> = [];
+    const pipeline = new TranscriptionPipeline({
+      ...baseDeps(track, capture),
+      nowMs: () => 10_000,
+      asr: asrOf(() => ({ text: 'hola' })),
+      vad: { process: (frame) => frame[0] > 0.1, reset: () => {} },
+      chunkerOptions: { sampleRate: 16_000, minSpeechMs: 100, preRollMs: 100 },
+      onChunk: ({ audio, startMs, endMs }) => chunks.push({ startMs, endMs, samples: audio.length })
+    });
+    await pipeline.start('microphone');
+
+    // 50ms frames: 200ms of silence, 400ms of speech, then silence again.
+    const frame = (level: number) => new Float32Array(800).fill(level);
+    for (let i = 0; i < 4; i++) capture.frame(frame(0));
+    for (let i = 0; i < 8; i++) capture.frame(frame(0.5));
+    capture.frame(frame(0));
+
+    await vi.waitFor(() => expect(track.cues.length).toBe(1));
+    // The chunk: 100ms of pre-roll and the 400ms of speech.
+    expect(chunks).toEqual([{ startMs: 9500, endMs: 10_000, samples: 8000 }]);
+    expect(track.cues[0].startMs).toBe(9600);
+  });
+
   it('falls back to the wasm backend when WebGPU is unavailable', async () => {
     const capture = makeFakeCapture();
     const deps: PipelineDeps = {
@@ -88,7 +147,10 @@ describe('TranscriptionPipeline', () => {
     expect(pipeline.backend).toBe('wasm');
   });
 
-  it('splits a multi-segment result into true-timed cues, extending the last for display', async () => {
+  it('commits a multi-segment result as one line, so that all of it is shown', async () => {
+    // Committing each segment as its own cue at its true time left all but
+    // the last one dated in the past: listed in the transcript, never on the
+    // overlay of someone watching live.
     const track = new SubtitleTrack();
     const capture = makeFakeCapture();
     const clock = 10_000;
@@ -109,12 +171,14 @@ describe('TranscriptionPipeline', () => {
 
     utterance(capture);
 
-    await vi.waitFor(() => expect(track.cues.length).toBe(2));
-    const start = clock - CHUNK_MS;
-    expect(track.cues[0]).toMatchObject({ text: 'one', startMs: start, endMs: start + 100 });
-    // Last cue keeps its true start but stays on screen for reading time.
-    expect(track.cues[1].startMs).toBe(start + 100);
-    expect(track.cues[1].endMs).toBe(clock + 1800);
+    await vi.waitFor(() => expect(track.cues.length).toBe(1));
+    // From when the speech started until it has been up long enough to read.
+    expect(track.cues[0]).toMatchObject({
+      text: 'one two',
+      startMs: clock - CHUNK_MS,
+      endMs: clock + 1800
+    });
+    expect(track.activeAt(clock)?.text).toBe('one two');
   });
 
   it('measures the reading window from when the cue is committed, so slow translation cannot expire it', async () => {

@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import type { CaptureKind } from '$lib/audio/source';
+  import {
+    CHUNKER_OPTIONS,
+    ENERGY_VAD_OPTIONS,
+    OVERLAY_LINGER_MS,
+    SILERO_VAD_OPTIONS
+  } from '$lib/audio/tuning';
   import { EnergyVad, type Vad, type VadEngineKind } from '$lib/audio/vad';
   import { createAsrEngine, DEFAULT_ASR_SETTINGS, type AsrSettings } from '$lib/asr/factory';
   import { detectWebGPU, type WebGPUSupport } from '$lib/asr/webgpu';
@@ -15,7 +21,7 @@
     createTranslator,
     type TranslationSettings
   } from '$lib/translate/factory';
-  import type { Translator } from '$lib/translate/translator';
+  import { isLocalTranslator, type Translator } from '$lib/translate/translator';
   import { WebGpuTranslator } from '$lib/translate/webgpu-translator';
   import Controls from '$lib/ui/Controls.svelte';
   import SubtitleOverlay from '$lib/ui/SubtitleOverlay.svelte';
@@ -76,7 +82,7 @@
 
   // The cue painted over the video, synced to playback time. Live cues are
   // stamped with the player clock and linger for a few seconds.
-  const activeCue = $derived(track.activeAt(player.currentMs, 250) ?? null);
+  const activeCue = $derived(track.activeAt(player.currentMs, OVERLAY_LINGER_MS) ?? null);
 
   onMount(async () => {
     // Persisted choices this browser can't run degrade to the working
@@ -91,7 +97,7 @@
 
   onDestroy(() => {
     pipeline?.stop();
-    if (translator instanceof WebGpuTranslator) translator.dispose();
+    if (isLocalTranslator(translator)) translator.dispose();
   });
 
   function applyTranslation() {
@@ -103,14 +109,17 @@
           const local = new WebGpuTranslator(choice);
           local.onProgress((fraction) => (translateProgress = fraction));
           return local;
-        }
+        },
+        // With an auto source, a known spoken language picks the model to
+        // load first (Korean has its own).
+        spokenLanguage: asrSettings.language
       });
-      if (translator instanceof WebGpuTranslator) translator.dispose();
+      if (isLocalTranslator(translator)) translator.dispose();
       translator = next;
       pipeline?.setTranslator(next);
       // Fetch the weights now, not on the first utterance — lines spoken
       // during a lazy download would all wait on it.
-      if (next instanceof WebGpuTranslator) {
+      if (isLocalTranslator(next)) {
         next.load().catch((err) => {
           if (translator === next)
             translateError = err instanceof Error ? err.message : String(err);
@@ -134,8 +143,6 @@
     videoId = id;
   }
 
-  const ENERGY_VAD_OPTIONS = { threshold: 0.02, hangoverFrames: 12 };
-
   // Silero (neural) VAD is loaded lazily so onnxruntime-web stays out of the
   // main bundle; any failure falls back to the energy VAD with a notice.
   async function buildVad(): Promise<{ vad: Vad; notice: string | null }> {
@@ -150,7 +157,7 @@
       const session = await createSileroSession(sileroModelUrl(import.meta.env.VITE_MODEL_HOST), {
         sha256: sileroModelSha256
       });
-      return { vad: new SileroVad(session, { threshold: 0.5, hangoverFrames: 12 }), notice: null };
+      return { vad: new SileroVad(session, SILERO_VAD_OPTIONS), notice: null };
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       return {
@@ -177,7 +184,7 @@
         translator: translator ?? undefined,
         nowMs: () => player.currentMs,
         vad,
-        chunkerOptions: { sampleRate: 16_000, minSpeechMs: 400, maxDurationMs: 20_000 }
+        chunkerOptions: CHUNKER_OPTIONS
       });
     } else {
       pipeline.setVad(vad);

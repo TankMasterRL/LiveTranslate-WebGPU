@@ -1,12 +1,13 @@
 import { OpenAITranslator } from './api-translator';
-import { chooseLocalModel, languageName, type LocalModelChoice } from './lang';
-import type { Translator } from './translator';
+import { AutoEnglishTranslator } from './auto-translator';
+import { AUTO, chooseLocalModel, languageName, type LocalModelChoice } from './lang';
+import type { LocalTranslator, Translator } from './translator';
 
 export type TranslationMode = 'off' | 'local' | 'api';
 
 export interface TranslationSettings {
   mode: TranslationMode;
-  /** ISO code or 'auto' (auto is only valid for the fast →English model). */
+  /** ISO code or 'auto' (auto is only valid for an English target). */
   sourceLang: string;
   /** ISO code of the language to translate into. */
   targetLang: string;
@@ -26,7 +27,12 @@ export const DEFAULT_TRANSLATION_SETTINGS: TranslationSettings = {
 
 export interface TranslatorFactoryDeps {
   /** Builds the local WebGPU translator (injected so tests avoid the Worker). */
-  createLocal?: (choice: Extract<LocalModelChoice, { ok: true }>) => Translator;
+  createLocal?: (choice: Extract<LocalModelChoice, { ok: true }>) => LocalTranslator;
+  /**
+   * The transcription panel's spoken-language setting (a locale, or 'auto').
+   * With an auto source it decides which model is loaded ahead of the speech.
+   */
+  spokenLanguage?: string;
 }
 
 /**
@@ -55,7 +61,10 @@ export function createTranslator(
       const choice = chooseLocalModel(settings.sourceLang, settings.targetLang);
       if (!choice.ok) throw new Error(choice.reason);
       if (!deps.createLocal) throw new Error('createLocal dependency is required for local mode');
-      return deps.createLocal(choice);
+      // Auto source: no single model fits every language, so pick per line.
+      return settings.sourceLang === AUTO
+        ? new AutoEnglishTranslator(deps.createLocal, deps.spokenLanguage)
+        : deps.createLocal(choice);
     }
   }
 }
