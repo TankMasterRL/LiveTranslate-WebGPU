@@ -15,11 +15,19 @@ export const ENERGY_VAD_OPTIONS: EnergyVadOptions = { threshold: 0.02, hangoverF
 /** Silero VAD: speech-probability threshold and the same hangover. */
 export const SILERO_VAD_OPTIONS: SileroVadOptions = { threshold: 0.5, hangoverFrames: 12 };
 
-/** Utterance chunking: drop blips under 400ms, force a cut at 20s. */
+/**
+ * Chunking: drop blips under 400ms; once a chunk is 2.5s long, end it at the
+ * next pause in the speech; cut at 7s regardless. A line cannot appear before
+ * its chunk has ended, so these bound how far subtitles trail the speech —
+ * measured on the Korean replay recording: 2.5s/7s keeps every line within
+ * 5.5s of its first word at the recognition accuracy of uncut utterances,
+ * where a 2s target starts to cost accuracy and 3s lets lines slip past 6s.
+ */
 export const CHUNKER_OPTIONS: SpeechChunkerOptions = {
   sampleRate: 16_000,
   minSpeechMs: 400,
-  maxDurationMs: 20_000
+  targetDurationMs: 2500,
+  maxDurationMs: 7000
 };
 
 /** How long the overlay keeps a cue up either side of its span. */

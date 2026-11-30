@@ -149,6 +149,28 @@ describe('replayRecording', () => {
     ]);
   });
 
+  it('places a chunk cut at a pause where its audio was, though it is emitted later', async () => {
+    // 3s of speech, a 192ms pause, 1s more: the chunker cuts in the pause
+    // once 500ms of speech (16 frames) have followed it.
+    const samples = concat(tone(4, 0), tone(94, 0.3), tone(6, 0.0005), tone(32, 0.3), tone(8, 0));
+
+    const trace = await replayRecording(
+      options(samples, {
+        vad: new EnergyVad({ threshold: 0.01, hangoverFrames: 8 }),
+        chunkerOptions: { sampleRate: RATE, minSpeechMs: 100, targetDurationMs: 2000 }
+      })
+    );
+
+    // The pause is confirmed on its fifth frame (160ms), so the first chunk
+    // is frames 4–102; the rest opens the second, which the VAD's hangover
+    // keeps open to the end of the recording.
+    expect(trace.utterances.map((u) => [u.startMs, u.endMs, u.emittedMs])).toEqual([
+      [4 * FRAME_MS, 103 * FRAME_MS, 120 * FRAME_MS],
+      [103 * FRAME_MS, 144 * FRAME_MS, 144 * FRAME_MS]
+    ]);
+    expect(trace.cues[0]).toMatchObject({ startMs: 4 * FRAME_MS, committedMs: 120 * FRAME_MS });
+  });
+
   it('never overlaps real recognizer runs, however slow they are', async () => {
     let running = 0;
     let peak = 0;

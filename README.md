@@ -336,6 +336,14 @@ Two engines in the **Live transcription** panel:
   Much better at telling speech from music/noise. If it fails to load, the
   app falls back to the energy VAD with a notice.
 
+Speech is recognized a chunk at a time, and a line cannot appear before its
+chunk has ended — so chunks are kept short. Once one is 2.5 s long it ends at
+the next pause in the speech (160 ms of quiet, acted on once the speaker has
+gone on for half a second, so a sentence that ends just after a pause stays
+whole), and at 7 s regardless, at the quietest moment available. On the test
+recording that keeps every line within 5.5 s of its first word, before
+recognition time; waiting for each sentence to end left them 10–19 s behind.
+
 Cue timestamps are real: utterance start is backdated by the captured chunk's
 duration, and Whisper's per-segment timestamps split long utterances into
 correctly-timed lines (the transcript panel shows true spans; the newest line

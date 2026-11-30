@@ -16,8 +16,19 @@ describe('whisperTranscribe', () => {
     expect(transcriber).toHaveBeenCalledWith(audio, {
       language: 'korean',
       task: 'transcribe',
-      return_timestamps: true
+      return_timestamps: true,
+      max_new_tokens: 36
     });
+  });
+
+  it('bounds the output by the length of the audio, in one decoding pass', async () => {
+    // 20 tokens per second of audio and 16 to spare: several times what
+    // speech needs, a fraction of what a repetition loop would run to.
+    const transcriber = vi.fn(async () => ({ text: '', chunks: [] }));
+
+    await whisperTranscribe(transcriber, new Float32Array(5.5 * 16_000), 'ko');
+
+    expect(transcriber.mock.calls[0]).toMatchObject([{}, { max_new_tokens: 126 }]);
   });
 
   it('maps the timestamped chunks to segments in milliseconds', async () => {

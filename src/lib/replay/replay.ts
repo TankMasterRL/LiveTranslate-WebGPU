@@ -128,9 +128,11 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayTra
   };
 
   // Whether the frame being fed went into the open chunk: a chunk closed by
-  // a silent frame ends before that frame, one cut at the length cap (or
-  // flushed at the end) includes it.
+  // a silent frame ends before that frame, which the pipeline's own timing
+  // (accurate to a frame) does not allow for.
   let frameWasSpeech = false;
+  /** The span of the chunk about to be transcribed, as the pipeline dates it. */
+  let chunkEndMs = 0;
   const vad: Vad = {
     process: (frame) => (frameWasSpeech = options.vad.process(frame)),
     reset: () => options.vad.reset()
@@ -143,7 +145,7 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayTra
     transcribe: (audio) => {
       const audioMs = Math.round((audio.length / TARGET_RATE) * 1000);
       const startedMs = Math.max(clockMs, busyUntilMs);
-      const endMs = frameWasSpeech ? clockMs : clockMs - FRAME_MS;
+      const endMs = frameWasSpeech ? chunkEndMs : chunkEndMs - FRAME_MS;
       const utterance: ReplayUtterance = {
         startMs: endMs - audioMs,
         endMs,
@@ -201,6 +203,7 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayTra
     vad,
     chunkerOptions: options.chunkerOptions,
     nowMs: () => clockMs,
+    onChunk: (chunk) => (chunkEndMs = chunk.endMs),
     detect: async () => ({ supported: true }),
     requestStream: async () => ({}) as MediaStream,
     createCapture: (onFrame) => {

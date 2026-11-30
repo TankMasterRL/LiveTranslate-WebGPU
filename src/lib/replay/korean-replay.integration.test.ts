@@ -84,6 +84,21 @@ function koreanRecording(gain = 1): Recording {
 /** Stands in for the recognizer where only capture and timing are under test. */
 const stubAsr: AsrEngine = { load: async () => {}, transcribe: async () => ({ text: '(speech)' }) };
 
+/** A stub that answers as Whisper does for a chunk it hears two phrases in. */
+const twoSegmentAsr: AsrEngine = {
+  load: async () => {},
+  transcribe: async (audio) => {
+    const halfMs = Math.round(audio.length / 16 / 2);
+    return {
+      text: '(first half) (second half)',
+      segments: [
+        { text: '(first half)', startMs: 0, endMs: halfMs },
+        { text: '(second half)', startMs: halfMs, endMs: null }
+      ]
+    };
+  }
+};
+
 interface Run {
   trace: ReplayTrace;
   score: ReplayScore;
@@ -137,8 +152,10 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
   describe('capture with the energy VAD (the default)', () => {
     let normal: Run;
     let quiet: Run;
+    let segmented: Run;
     beforeAll(async () => {
       normal = await replay('energy VAD', 'energy', stubAsr);
+      segmented = await replay('energy VAD, two segments per chunk', 'energy', twoSegmentAsr);
       quiet = await replay(
         'energy VAD, low volume',
         'energy',
@@ -167,14 +184,28 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
       expect(quiet.trace.utterances).toHaveLength(normal.trace.utterances.length);
     });
 
-    // KNOWN DEFECT — delayed lines. A chunk reaches the recognizer only once
-    // the VAD has heard its closing silence (or the 20s cap), so the first
-    // words of a sentence are as old as the sentence is long before any
-    // recognition time is added: 9s for a 9s sentence.
-    it.fails('subtitles a sentence within 6s of its first word', () => {
+    // Regression: a chunk used to reach the recognizer only once the VAD had
+    // heard its closing silence, so the first words of a sentence were as old
+    // as the sentence was long before any recognition time was added — 9–10s
+    // here. The chunker now ends a chunk at a pause in the speech once it is
+    // 2.5s long. (The recognizer is a stub: this is the pipeline's own lag.)
+    it('subtitles a sentence within 6s of its first word', () => {
       const lag = perUtterance(normal.score, (u) => `${u.maxLagMs}ms`);
       for (const utterance of normal.score.utterances) {
         expect(utterance.maxLagMs, lag).toBeLessThanOrEqual(6000);
+      }
+    });
+
+    // KNOWN DEFECT — missing lines. When the recognizer returns a chunk as
+    // several timed segments, each is committed as a cue at its true (past)
+    // time and only the last is kept on screen for reading: someone watching
+    // live never sees the earlier ones, though the transcript panel lists
+    // them. Rarer now that chunks are a few seconds long — Whisper mostly
+    // returns those whole — but it still happens whenever one is split.
+    it.fails('shows every segment of a chunk the recognizer splits in two', () => {
+      const shown = perUtterance(segmented.score, (u) => u.shownFraction.toFixed(2));
+      for (const utterance of segmented.score.utterances) {
+        expect(utterance.shownFraction, shown).toBe(1);
       }
     });
   });
@@ -213,9 +244,9 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
       }
     });
 
-    // KNOWN DEFECT — delayed lines, and worse here: Silero bridges the short
-    // pauses the energy VAD splits on, so a long sentence runs to the 20s cap.
-    it.fails('subtitles a sentence within 6s of its first word', () => {
+    // Regression: worst here, since Silero bridges the short pauses the
+    // energy VAD splits on — a long sentence ran to the old 20s cap (19.4s).
+    it('subtitles a sentence within 6s of its first word', () => {
       const lag = perUtterance(normal.score, (u) => `${u.maxLagMs}ms`);
       for (const utterance of normal.score.utterances) {
         expect(utterance.maxLagMs, lag).toBeLessThanOrEqual(6000);
@@ -278,16 +309,8 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
       expectKoreanTranscript(korean);
     });
 
-    // KNOWN DEFECT — missing lines. Whisper splits a long chunk into timed
-    // segments, each committed as a cue at its true (past) time; only the
-    // last is kept on screen for reading. Someone watching live never sees
-    // the earlier ones — half of a 20s sentence — though the transcript
-    // panel lists them.
-    it.fails('shows every recognized line on the overlay', () => {
-      const shown = perUtterance(koreanSilero.score, (u) => u.shownFraction.toFixed(2));
-      for (const utterance of koreanSilero.score.utterances) {
-        expect(utterance.shownFraction, shown).toBe(1);
-      }
+    it('transcribes Korean with the Silero VAD doing the listening', () => {
+      expectKoreanTranscript(koreanSilero);
     });
   });
 

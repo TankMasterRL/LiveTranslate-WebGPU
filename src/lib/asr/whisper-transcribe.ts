@@ -15,6 +15,22 @@ interface WhisperOutput {
   chunks?: Array<{ text?: string; timestamp?: [number | null, number | null] }>;
 }
 
+/** Whisper's sample rate. */
+const SAMPLE_RATE = 16_000;
+
+/**
+ * The most tokens an utterance of this many samples may decode to: 20 per
+ * second of audio (speech runs at 3–8) plus 16 to spare. Without a bound a
+ * repetition loop — Whisper's failure mode on audio it cannot make sense of —
+ * runs to the model's 448-token limit and holds up every line behind it for
+ * seconds. Giving one also makes transformers.js decode in a single pass:
+ * left to itself it re-decodes whatever follows the last timestamp it got,
+ * and for a chunk that ends mid-sentence that is the 30s window's padding.
+ */
+function maxNewTokens(samples: number): number {
+  return Math.ceil((samples / SAMPLE_RATE) * 20) + 16;
+}
+
 /**
  * Run one utterance through a Whisper pipeline and shape its output into an
  * AsrResult. `language` should always be given: without one transformers.js
@@ -29,7 +45,8 @@ export async function whisperTranscribe(
   const output = await transcriber(audio, {
     language,
     task: 'transcribe',
-    return_timestamps: true
+    return_timestamps: true,
+    max_new_tokens: maxNewTokens(audio.length)
   });
   // Single audio input -> single result object (arrays only appear for batches).
   const item = (Array.isArray(output) ? output[0] : output) as WhisperOutput | null | undefined;

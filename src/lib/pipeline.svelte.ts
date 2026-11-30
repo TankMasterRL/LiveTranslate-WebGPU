@@ -54,6 +54,12 @@ export interface PipelineDeps {
   vad?: Vad;
   vadOptions?: EnergyVadOptions;
   chunkerOptions?: SpeechChunkerOptions;
+  /**
+   * Observes each chunk as it is handed to the recognizer, with the span of
+   * the media timeline its audio covers. For diagnostics — the recording
+   * replay harness traces capture with it; the pipeline does not need it.
+   */
+  onChunk?: (chunk: { audio: Float32Array; startMs: number; endMs: number }) => void;
   // Seams — overridden in tests, defaulted for the browser.
   detect?: () => Promise<WebGPUSupport>;
   requestStream?: (kind: CaptureKind) => Promise<MediaStream>;
@@ -153,14 +159,22 @@ export class TranscriptionPipeline {
     this.level = rms(frame);
     const active = this.#vad.process(frame);
     const chunk = this.#chunker.push(frame, active);
-    if (chunk) void this.#handleChunk(chunk);
+    if (chunk) void this.#handleChunk(chunk, this.#chunker.heldSamples);
   }
 
-  async #handleChunk(chunk: Float32Array): Promise<void> {
-    // The chunk was captured over the preceding durationMs, so the utterance
-    // began that far before "now" on the media timeline.
-    const emissionMs = this.#deps.nowMs();
-    const durationMs = Math.round((chunk.length / this.#sampleRate) * 1000);
+  /**
+   * @param heldSamples Audio captured after the chunk ended that the chunker
+   *   is keeping for the next one (it cuts at a pause only once the speech
+   *   has gone on past it).
+   */
+  async #handleChunk(chunk: Float32Array, heldSamples = 0): Promise<void> {
+    // The chunk was captured over the durationMs before it ended, so the
+    // utterance began that far before its end on the media timeline — and it
+    // ended "now" less whatever was captured since.
+    const toMs = (samples: number) => Math.round((samples / this.#sampleRate) * 1000);
+    const durationMs = toMs(chunk.length);
+    const endedMs = this.#deps.nowMs() - toMs(heldSamples);
+    this.#deps.onChunk?.({ audio: chunk, startMs: endedMs - durationMs, endMs: endedMs });
 
     let result: AsrResult;
     try {
@@ -180,7 +194,7 @@ export class TranscriptionPipeline {
 
     // With a translator the utterance becomes one cue, translated as a
     // whole: models translate sentences, not Whisper's timestamp fragments.
-    const align = { utteranceStartMs: emissionMs - durationMs, utteranceDurationMs: durationMs };
+    const align = { utteranceStartMs: endedMs - durationMs, utteranceDurationMs: durationMs };
     const translating = this.#translator !== null;
     const whole = translating ? utteranceToCue(result, align) : null;
     const cues = translating ? (whole ? [whole] : []) : segmentsToCues(result, align);

@@ -76,6 +76,36 @@ describe('TranscriptionPipeline', () => {
     expect(track.cues[0].endMs).toBe(clock + 4000);
   });
 
+  it('times a chunk cut at a pause from where it ended, not from when it was emitted', async () => {
+    // With a target duration the chunker ends a chunk in a pause, but only
+    // once 500ms of further speech have confirmed it — audio it holds back
+    // for the next chunk. The cue must not be dated as if it ended "now".
+    const track = new SubtitleTrack();
+    const capture = makeFakeCapture();
+    const chunks: Array<{ startMs: number; endMs: number; samples: number }> = [];
+    const pipeline = new TranscriptionPipeline({
+      ...baseDeps(track, capture),
+      nowMs: () => 10_000,
+      displayMs: 4000,
+      asr: asrOf(() => ({ text: 'hola' })),
+      vad: { process: () => true, reset: () => {} },
+      chunkerOptions: { sampleRate: 16_000, minSpeechMs: 100, targetDurationMs: 300 },
+      onChunk: ({ audio, startMs, endMs }) => chunks.push({ startMs, endMs, samples: audio.length })
+    });
+    await pipeline.start('microphone');
+
+    // 50ms frames: 400ms of speech, a 200ms pause, then 500ms more speech.
+    const frame = (level: number) => new Float32Array(800).fill(level);
+    for (let i = 0; i < 8; i++) capture.frame(frame(0.5));
+    for (let i = 0; i < 4; i++) capture.frame(frame(0.001));
+    for (let i = 0; i < 10; i++) capture.frame(frame(0.5));
+
+    await vi.waitFor(() => expect(track.cues.length).toBe(1));
+    // The chunk is the first 600ms; it ended 500ms before it was emitted.
+    expect(chunks).toEqual([{ startMs: 8900, endMs: 9500, samples: 9600 }]);
+    expect(track.cues[0].startMs).toBe(8900);
+  });
+
   it('falls back to the wasm backend when WebGPU is unavailable', async () => {
     const capture = makeFakeCapture();
     const deps: PipelineDeps = {
