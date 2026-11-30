@@ -3,7 +3,7 @@ import { env, pipeline } from '@huggingface/transformers';
 import { applyModelHost } from '../model-host';
 import type { AsrBackend } from '../pipeline.svelte';
 import { transformersSessionOptions } from '../session-options';
-import { maxNewTokens, NO_REPEAT_NGRAM_SIZE, type TranslationRuntime } from './inference';
+import { runTranslation, type TranslationPipeline, type TranslationRuntime } from './inference';
 
 // Optional HF-compatible mirror / self-hosted weights (build-time env).
 applyModelHost(env, import.meta.env.VITE_MODEL_HOST);
@@ -27,13 +27,12 @@ type InboundMessage = LoadMessage | TranslateMessage;
 
 const ctx = self as unknown as Worker;
 
-// transformers.js pipeline is dynamically typed; keep it loose here.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let translator: any = null;
+let translator: TranslationPipeline | null = null;
 let loading: Promise<void> | null = null;
 
 async function load({ model, backend, dtype }: LoadMessage): Promise<void> {
-  translator = await pipeline('translation', model, {
+  // transformers.js pipelines are dynamically typed; pin down what we use.
+  translator = (await pipeline('translation', model, {
     device: backend,
     // fp16 on WebGPU, q8 on WASM — never q8 on WebGPU, whose quantized
     // matmuls have no GPU kernels (see chooseTranslationRuntime).
@@ -41,7 +40,7 @@ async function load({ model, backend, dtype }: LoadMessage): Promise<void> {
     session_options: transformersSessionOptions(backend),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     progress_callback: (info: any) => ctx.postMessage({ type: 'progress', info })
-  });
+  })) as unknown as TranslationPipeline;
 }
 
 ctx.onmessage = async (event: MessageEvent<InboundMessage>) => {
@@ -56,21 +55,7 @@ ctx.onmessage = async (event: MessageEvent<InboundMessage>) => {
 
     if (message.type === 'translate') {
       if (!translator) throw new Error('Translation model is not loaded yet.');
-      const languages =
-        message.srcCode && message.tgtCode
-          ? { src_lang: message.srcCode, tgt_lang: message.tgtCode }
-          : {};
-      // Bound the greedy decode: a degenerate output would otherwise loop to
-      // the model's length limit and hold the translator for every later line.
-      const inputTokens: number = translator.tokenizer.encode(message.text).length;
-      const output = await translator(message.text, {
-        ...languages,
-        max_new_tokens: maxNewTokens(inputTokens),
-        no_repeat_ngram_size: NO_REPEAT_NGRAM_SIZE
-      });
-      const text = Array.isArray(output)
-        ? (output[0]?.translation_text ?? '')
-        : (output.translation_text ?? '');
+      const text = await runTranslation(translator, message.text, message);
       ctx.postMessage({ type: 'result', id: message.id, text });
     }
   } catch (err) {

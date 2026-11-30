@@ -199,6 +199,18 @@ describe('scoreReplay', () => {
 });
 
 describe('formatReport', () => {
+  it('shows what a translated cue displayed, next to what was heard', () => {
+    const translated = {
+      ...cue('교회들이 있습니다.', 1100, 5050, 3200),
+      translation: 'There are churches.'
+    };
+    const replay = trace([utterance(1100, 3200)], [translated]);
+
+    const report = formatReport('translated', replay, scoreReplay(replay, []));
+
+    expect(report).toContain('There are churches. ⟵ 교회들이 있습니다.');
+  });
+
   it('leaves out the reference-based figures when there is no transcript to score against', () => {
     const replay = trace([utterance(1100, 3200, ' 뭔가')], [cue('뭔가', 1100, 5050, 3200)]);
 

@@ -37,6 +37,36 @@ export function maxNewTokens(inputTokens: number): number {
   return Math.min(MAX_NEW_TOKENS, Math.ceil(inputTokens * 2) + 16);
 }
 
+/** The call shape of a transformers.js translation pipeline (dynamically typed upstream). */
+export type TranslationPipeline = ((
+  text: string,
+  options: Record<string, unknown>
+) => Promise<unknown>) & {
+  tokenizer: { encode(text: string): ArrayLike<unknown> };
+};
+
+/**
+ * Translate one line with a transformers.js translation pipeline, with the
+ * decode bounded as above. `codes` names the languages for a model that takes
+ * them (NLLB); the opus-mt models translate one way and take none. Shared by
+ * the browser worker and the Node translator of the recording replay tests.
+ */
+export async function runTranslation(
+  translator: TranslationPipeline,
+  text: string,
+  codes: { srcCode?: string; tgtCode?: string } = {}
+): Promise<string> {
+  const languages =
+    codes.srcCode && codes.tgtCode ? { src_lang: codes.srcCode, tgt_lang: codes.tgtCode } : {};
+  const output = (await translator(text, {
+    ...languages,
+    max_new_tokens: maxNewTokens(translator.tokenizer.encode(text).length),
+    no_repeat_ngram_size: NO_REPEAT_NGRAM_SIZE
+  })) as { translation_text?: string } | Array<{ translation_text?: string }> | null;
+  const first = Array.isArray(output) ? output[0] : output;
+  return first?.translation_text ?? '';
+}
+
 /**
  * Ban any repeated 4-gram in the output: stops repetition loops ("I'm, I'm,
  * I'm, …") outright while leaving ordinary repeated words alone — unlike a

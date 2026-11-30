@@ -15,6 +15,7 @@
     "test": "vitest run",
     "fetch:models": "node scripts/fetch-silero.mjs",
     "fetch:whisper": "node scripts/fetch-whisper.mjs",
+    "fetch:translation": "node scripts/fetch-translation.mjs",
     "replay": "vitest run src/lib/replay/replay-file.integration.test.ts --disable-console-intercept",
     "test:unit": "vitest",
     "test:e2e": "playwright test",

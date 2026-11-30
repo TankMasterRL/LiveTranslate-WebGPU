@@ -79,10 +79,11 @@ The whole test suite — `svelte-check`, the Vitest unit/component tests
 (including the real-model Silero ONNX integration test), and the Playwright
 e2e suite — is packaged into a container (`Dockerfile.test`, based on the
 official Playwright image pinned to the `@playwright/test` version in the
-lockfile). The image downloads the Silero model and Whisper's q8 weights into
-`.model-cache/` at build time, since no model files are stored in the repo;
-the Korean speech clips of the [recording replay](#replaying-a-recording) come
-with the checkout through Git LFS (`git lfs pull`):
+lockfile). The image downloads the Silero model and the q8 weights of Whisper
+and the Korean→English translation model into `.model-cache/` at build time,
+since no model files are stored in the repo; the Korean speech clips of the
+[recording replay](#replaying-a-recording) come with the checkout through Git
+LFS (`git lfs pull`):
 
 ```bash
 bun run test:docker   # docker build -f Dockerfile.test … && docker run --rm --ipc=host …
@@ -91,9 +92,9 @@ bun run test:docker   # docker build -f Dockerfile.test … && docker run --rm -
 CI (`.github/workflows/ci.yml`) builds and runs this same container on every
 PR commit and on pushes to the mainline, so the test environment is identical
 locally and in CI. Runners have no GPU, so what CI exercises for real is the
-WASM fallback: Whisper's q8 weights load in headless Chromium, and transcribe
-the replay recording on Node's CPU runtime. Whisper and translation on WebGPU
-remain manual verification (see above).
+WASM fallback: Whisper's q8 weights load in headless Chromium, and on Node's CPU
+runtime the replay recording is transcribed and translated into English.
+Whisper and translation on WebGPU remain manual verification (see above).
 
 ## Getting started
 
@@ -186,10 +187,15 @@ utterance at 560 ms and pins itself there for the rest of the session.
 Three modes in the **Translation** panel (default: off, transcribe-only):
 
 - **Local model (WebGPU)** — translation runs entirely in your browser:
-  - _Auto → English_ uses `Xenova/opus-mt-mul-en` (fast, any source).
+  - _Auto → English_ uses `Xenova/opus-mt-mul-en` (fast, most sources) and picks
+    the model line by line: that model cannot read Korean at all, so Korean
+    lines — recognized by their script — go to `Xenova/opus-mt-ko-en`, a
+    dedicated model of the same size. It is fetched when Korean is first heard
+    (lines show untranslated until it is ready), or up front if _Spoken
+    language_ is set to Korean.
+  - _Korean → English_ uses `Xenova/opus-mt-ko-en` directly.
   - Any other pair uses `Xenova/nllb-200-distilled-600M` (12 curated languages)
-    and needs an explicit source language — Whisper doesn't reliably report what
-    it heard.
+    and needs an explicit source language.
   - Precision follows the GPU: **fp16 on WebGPU** when the adapter supports
     `shader-f16` (~220 MB opus-mt / ~1.8 GB NLLB), otherwise **q8 on WASM**
     (~110 MB / ~900 MB). q8 never runs on WebGPU: its quantized matmuls have no
@@ -220,6 +226,8 @@ bun run fetch:models  # download Silero into .model-cache/ (gitignored) for the
 git lfs pull          # the Korean speech clips of the recording replay (Git LFS)
 bun run fetch:whisper # Whisper's q8 weights (~77 MB): real recognition in the replay,
                       # and the e2e test of the WASM fallback
+bun run fetch:translation # the Korean→English model (~120 MB): real translation
+                      # in the replay
 bun run test          # Vitest unit + component tests (not `bun test`)
 bun run test:e2e      # Playwright (YouTube API stubbed — no network)
 bun run check         # svelte-check
@@ -250,7 +258,7 @@ Its `it.fails` tests are **known defects**: each states the behaviour we want,
 fails today, and says why — when a fix lands, the test starts passing and
 Vitest asks for the `.fails` to be removed. The capture tests run once
 `git lfs pull` and `fetch:models` have; the recognition tests also need
-`fetch:whisper`. CI has all three.
+`fetch:whisper`, and the translation tests `fetch:translation`. CI has all four.
 
 To replay a recording of your own — any WAV file, e.g. cut from the video that
 misbehaves with `ffmpeg -i video.mp4 -ac 1 clip.wav`:

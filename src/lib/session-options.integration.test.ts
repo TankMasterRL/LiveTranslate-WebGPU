@@ -9,7 +9,7 @@ import { transformersSessionOptions } from './session-options';
 // onnxruntime-web build the browser runs: Whisper's quantized decoder has to
 // load. Needs the weights from `bun run fetch:whisper`; skips without them.
 const DECODER = join(
-  process.env.WHISPER_MODEL_DIR ?? '.model-cache/hub',
+  process.env.HUB_MODEL_DIR ?? '.model-cache/hub',
   WHISPER_MODEL,
   'onnx/decoder_model_merged_quantized.onnx'
 );

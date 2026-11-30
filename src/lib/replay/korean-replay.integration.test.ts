@@ -7,11 +7,14 @@ import { whisperLanguage } from '../asr/whisper-language';
 import { CHUNKER_OPTIONS } from '../audio/tuning';
 import type { VadEngineKind } from '../audio/vad';
 import type { AsrEngine } from '../pipeline.svelte';
+import type { Translator } from '../translate/translator';
 import {
   REPLAY_RESULTS_DIR,
+  createLocalTranslation,
   createVad,
   createWhisper,
   haveSilero,
+  haveTranslation,
   haveWhisper,
   readRecording,
   writeReplayArtifacts
@@ -31,8 +34,9 @@ import { encodeWav } from './wav';
 // The speech is four FLEURS clips kept in Git LFS (tests/fixtures/speech/ko/,
 // pinned in tests/fixtures/korean-speech.json) — `git lfs pull` after cloning.
 // The Silero tests need its model (`bun run fetch:models`) and the recognition
-// tests Whisper's q8 weights (`bun run fetch:whisper`, 77MB). Each
-// group skips itself when its files are absent.
+// tests Whisper's q8 weights (`bun run fetch:whisper`, 77MB); the translation
+// tests add the Korean→English model (`bun run fetch:translation`, 120MB).
+// Each group skips itself when its files are absent.
 //
 // `it.fails` marks a KNOWN DEFECT: the expectation is the behaviour we want,
 // it does not hold today, and the comment says why. When a fix lands the test
@@ -89,11 +93,13 @@ async function replay(
   name: string,
   vadKind: VadEngineKind,
   asr: AsrEngine,
-  recording = koreanRecording()
+  recording = koreanRecording(),
+  translator?: Translator
 ): Promise<Run> {
   const trace = await replayRecording({
     audio: recording,
     asr,
+    translator,
     ...(await createVad(vadKind)),
     chunkerOptions: CHUNKER_OPTIONS
   });
@@ -266,6 +272,49 @@ describe.skipIf(!haveSpeech)('Korean recording replay', () => {
       for (const utterance of koreanSilero.score.utterances) {
         expect(utterance.shownFraction, shown).toBe(1);
       }
+    });
+  });
+
+  describe.skipIf(!haveWhisper || !haveTranslation)('local translation into English', () => {
+    const runs: Record<string, Run> = {};
+    beforeAll(async () => {
+      // "Auto → English" (the panel's default) with the spoken language set
+      // to Korean, and Korean chosen as the source outright.
+      const korean = whisperLanguage('ko-KR');
+      runs.auto = await replay(
+        'translated, source on auto',
+        'energy',
+        await createWhisper(korean),
+        koreanRecording(),
+        await createLocalTranslation('auto', 'ko-KR')
+      );
+      runs.korean = await replay(
+        'translated, source set to Korean',
+        'energy',
+        await createWhisper(korean),
+        koreanRecording(),
+        await createLocalTranslation('ko')
+      );
+    }, 600_000);
+
+    // Regression: both used to come out as noise. "Auto → English" ran the
+    // multilingual opus-mt model on every language, and it cannot read
+    // Hangul — a line about the carbon economy became "I'm sorry. I'm so
+    // sorry." Korean lines now go to opus-mt-ko-en. The words looked for are
+    // what the speech is about; most must survive recognition and translation
+    // (not all: whisper-base mishears a few, differently from CPU to CPU).
+    it.each(['auto', 'korean'])('translates the Korean recording (source: %s)', (source) => {
+      const { trace } = runs[source];
+
+      expect(trace.error).toBeNull();
+      for (const cue of trace.cues) {
+        expect(cue.translation, cue.text).toMatch(/[a-z]{3}/i);
+        expect(cue.translation, cue.text).not.toMatch(/\p{Script=Hangul}/u);
+      }
+      const english = trace.cues.map((cue) => cue.translation).join(' ');
+      const topics = [/carbon/i, /forest/i, /Turk/i, /shopping/i, /market/i, /church/i];
+      const found = topics.filter((topic) => topic.test(english));
+      expect(found.length, english).toBeGreaterThanOrEqual(4);
     });
   });
 });

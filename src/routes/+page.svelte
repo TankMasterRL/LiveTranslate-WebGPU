@@ -21,7 +21,7 @@
     createTranslator,
     type TranslationSettings
   } from '$lib/translate/factory';
-  import type { Translator } from '$lib/translate/translator';
+  import { isLocalTranslator, type Translator } from '$lib/translate/translator';
   import { WebGpuTranslator } from '$lib/translate/webgpu-translator';
   import Controls from '$lib/ui/Controls.svelte';
   import SubtitleOverlay from '$lib/ui/SubtitleOverlay.svelte';
@@ -97,7 +97,7 @@
 
   onDestroy(() => {
     pipeline?.stop();
-    if (translator instanceof WebGpuTranslator) translator.dispose();
+    if (isLocalTranslator(translator)) translator.dispose();
   });
 
   function applyTranslation() {
@@ -109,14 +109,17 @@
           const local = new WebGpuTranslator(choice);
           local.onProgress((fraction) => (translateProgress = fraction));
           return local;
-        }
+        },
+        // With an auto source, a known spoken language picks the model to
+        // load first (Korean has its own).
+        spokenLanguage: asrSettings.language
       });
-      if (translator instanceof WebGpuTranslator) translator.dispose();
+      if (isLocalTranslator(translator)) translator.dispose();
       translator = next;
       pipeline?.setTranslator(next);
       // Fetch the weights now, not on the first utterance — lines spoken
       // during a lazy download would all wait on it.
-      if (next instanceof WebGpuTranslator) {
+      if (isLocalTranslator(next)) {
         next.load().catch((err) => {
           if (translator === next)
             translateError = err instanceof Error ? err.message : String(err);

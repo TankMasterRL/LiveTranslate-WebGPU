@@ -122,7 +122,7 @@ test('whisper loads on the WASM fallback and starts listening', async ({ page })
   // the weights from the local fetch cache (`bun run fetch:whisper`; skipped
   // when absent) at the URLs the worker requests, and the onnxruntime-web
   // runtime — which transformers.js loads from a CDN — from node_modules.
-  const hub = process.env.WHISPER_MODEL_DIR ?? '.model-cache/hub';
+  const hub = process.env.HUB_MODEL_DIR ?? '.model-cache/hub';
   test.skip(
     !existsSync(join(hub, WHISPER_MODEL, 'onnx/decoder_model_merged_quantized.onnx')),
     `no whisper weights in ${hub} — run \`bun run fetch:whisper\``

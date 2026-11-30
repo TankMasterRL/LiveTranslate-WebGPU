@@ -13,6 +13,8 @@ export interface ScoreOptions {
 /** What became of one committed cue. */
 export interface CueScore {
   text: string;
+  /** The translation the overlay displayed instead, if there was one. */
+  translation?: string;
   startMs: number;
   endMs: number;
   committedMs: number;
@@ -76,6 +78,7 @@ export function scoreReplay(
   const shown = shownDurations(trace.cues, lingerMs);
   const cues: CueScore[] = trace.cues.map((cue) => ({
     text: cue.text,
+    translation: cue.translation?.trim() || undefined,
     startMs: cue.startMs,
     endMs: cue.endMs,
     committedMs: cue.committedMs,
@@ -278,7 +281,7 @@ export function formatReport(title: string, trace: ReplayTrace, score: ReplaySco
       seconds(cue.committedMs),
       seconds(cue.lagMs, 1),
       seconds(cue.shownMs, 1),
-      clip(oneLine(cue.text))
+      clip(oneLine(cue.translation ? `${cue.translation} ⟵ ${cue.text}` : cue.text), 320)
     ])
   );
 
