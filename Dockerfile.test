@@ -35,6 +35,12 @@ RUN node scripts/fetch-whisper.mjs
 COPY scripts/fetch-translation.mjs scripts/
 RUN node scripts/fetch-translation.mjs
 
+# Cohere Transcribe 2 Nano's 4-bit export (~480MB), its own layer: the only
+# automated check that the app's hand-written feature extractor, tokenizer and
+# decode loop for it agree with the real model (on Node's CPU runtime).
+COPY scripts/fetch-cohere.mjs scripts/
+RUN node scripts/fetch-cohere.mjs
+
 # The replay's speech clips (tests/fixtures/speech/, Git LFS) arrive with COPY
 # below — the build context must be an LFS checkout, or the replay skips itself.
 COPY . .

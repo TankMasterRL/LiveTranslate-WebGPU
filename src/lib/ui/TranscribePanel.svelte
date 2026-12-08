@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { CaptureKind } from '$lib/audio/source';
   import type { VadEngineKind } from '$lib/audio/vad';
+  import { cohereLanguage, type CohereTranscriptMode } from '$lib/asr/cohere/model';
   import type { AsrEngineKind } from '$lib/asr/factory';
   import { NEMOTRON_CHUNK_SETTINGS, type NemotronChunkSetting } from '$lib/asr/nemotron/chunk-size';
-  import { NEMOTRON_LOCALES, NEMOTRON_NATIVE_CHUNK } from '$lib/asr/nemotron/model';
+  import { NEMOTRON_NATIVE_CHUNK } from '$lib/asr/nemotron/model';
+  import { SPOKEN_LOCALES } from '$lib/asr/spoken-language';
   import type { WebGPUSupport } from '$lib/asr/webgpu';
   import { nemotronSupport, WEBGPU_COMPAT_NOTICE, type BrowserCompat } from '$lib/compat';
   import type { TranscriptionPipeline } from '$lib/pipeline.svelte';
@@ -17,6 +19,7 @@
     asrEngine: AsrEngineKind;
     asrLanguage: string;
     asrChunkMs: NemotronChunkSetting;
+    asrCohereMode: CohereTranscriptMode;
     onStart: () => void;
     onStop: () => void;
   }
@@ -30,6 +33,7 @@
     asrEngine = $bindable(),
     asrLanguage = $bindable(),
     asrChunkMs = $bindable(),
+    asrCohereMode = $bindable(),
     onStart,
     onStop
   }: Props = $props();
@@ -50,6 +54,16 @@
   const tabCapture = $derived(compat?.tabCapture ?? { supported: true, notice: null });
   const nemotron = $derived(
     compat ? nemotronSupport(compat, webgpu) : { supported: true, notice: null }
+  );
+
+  // Cohere Transcribe has prompt tokens for 14 languages; any other choice
+  // falls back to its detection, which can only answer one of those 14.
+  const cohere = $derived(asrEngine === 'cohere');
+  const cohereLacks = (code: string) => code !== 'auto' && !cohereLanguage(code);
+  const unsupportedLanguage = $derived(
+    cohere && cohereLacks(asrLanguage)
+      ? (SPOKEN_LOCALES.find((locale) => locale.code === asrLanguage)?.label ?? asrLanguage)
+      : null
   );
 </script>
 
@@ -94,6 +108,7 @@
         <option value="nemotron" disabled={!nemotron.supported}>
           Nemotron 3.5 streaming (~790 MB)
         </option>
+        <option value="cohere">Cohere Transcribe 2 Nano (~480 MB)</option>
       </select>
     </label>
 
@@ -101,8 +116,10 @@
       <span>Spoken language</span>
       <select bind:value={asrLanguage} disabled={busy}>
         <option value="auto">Auto-detect</option>
-        {#each NEMOTRON_LOCALES as locale (locale.code)}
-          <option value={locale.code}>{locale.label}</option>
+        {#each SPOKEN_LOCALES as locale (locale.code)}
+          <option value={locale.code} disabled={cohere && cohereLacks(locale.code)}>
+            {locale.label}
+          </option>
         {/each}
       </select>
     </label>
@@ -114,6 +131,16 @@
           {#each NEMOTRON_CHUNK_SETTINGS as setting (setting)}
             <option value={setting}>{chunkLabel(setting)}</option>
           {/each}
+        </select>
+      </label>
+    {/if}
+
+    {#if cohere}
+      <label>
+        <span>Transcript style</span>
+        <select bind:value={asrCohereMode} disabled={busy}>
+          <option value="verbatim">Verbatim (as spoken)</option>
+          <option value="clean">Clean (no fillers)</option>
         </select>
       </label>
     {/if}
@@ -135,8 +162,29 @@
     </p>
   {/if}
 
+  {#if cohere}
+    <p class="sub">
+      Verbatim keeps fillers and repeated words; clean leaves them out. On auto-detect, short
+      utterances (under ~4 s) are more often misheard as another language — pick the spoken language
+      when you know it.
+    </p>
+  {/if}
+  {#if unsupportedLanguage}
+    <p class="sub warn">
+      Cohere Transcribe does not know {unsupportedLanguage}: it will detect the language among its
+      14 (English, French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish, Chinese,
+      Japanese, Korean, Vietnamese, Arabic).
+    </p>
+  {/if}
+
   {#if webgpu && !webgpu.supported}
     <p class="sub warn">{WEBGPU_COMPAT_NOTICE}</p>
+    {#if cohere}
+      <p class="sub warn">
+        Cohere Transcribe runs slower than real time on the WASM fallback (its decoder takes ~0.2 s
+        per token), so lines fall further and further behind — Whisper keeps up there.
+      </p>
+    {/if}
   {/if}
   {#if tabCapture.notice}
     <p class="sub warn">{tabCapture.notice}</p>

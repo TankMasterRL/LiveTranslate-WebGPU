@@ -247,6 +247,7 @@
       bind:asrEngine={asrSettings.engine}
       bind:asrLanguage={asrSettings.language}
       bind:asrChunkMs={asrSettings.nemotronChunkMs}
+      bind:asrCohereMode={asrSettings.cohereMode}
       onStart={startTranscription}
       onStop={stopTranscription}
     />

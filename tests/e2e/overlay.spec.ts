@@ -58,14 +58,16 @@ test('translation panel exposes local and api modes', async ({ page }) => {
   await page.screenshot({ path: 'test-results/translate-panel.png', fullPage: true });
 });
 
-test('transcription panel offers whisper and nemotron recognition models', async ({ page }) => {
+test('transcription panel offers whisper, nemotron and cohere recognition models', async ({
+  page
+}) => {
   await page.goto('/');
   await page.getByRole('button', { name: /load video/i }).click();
 
   const model = page.getByLabel(/recognition model/i);
   await expect(model).toBeVisible();
   await expect(model).toHaveValue('whisper');
-  // Both engines take the spoken language; auto-detect is the default.
+  // Every engine takes the spoken language; auto-detect is the default.
   const language = page.getByLabel(/spoken language/i);
   await expect(language).toHaveValue('auto');
   await language.selectOption('ko-KR');
@@ -73,12 +75,21 @@ test('transcription panel offers whisper and nemotron recognition models', async
   await model.selectOption('nemotron');
   await expect(language).toHaveValue('ko-KR');
 
+  // Cohere Transcribe adds its transcript style, verbatim by default.
+  const style = page.getByLabel(/transcript style/i);
+  await expect(style).toHaveCount(0);
+  await model.selectOption('cohere');
+  await expect(language).toHaveValue('ko-KR');
+  await expect(style).toHaveValue('verbatim');
+  await style.selectOption('clean');
+
   // The choices persist like the other capture settings. (The panel only
   // renders once a video is loaded, so load one again after the reload.)
   await page.reload();
   await page.getByRole('button', { name: /load video/i }).click();
-  await expect(page.getByLabel(/recognition model/i)).toHaveValue('nemotron');
+  await expect(page.getByLabel(/recognition model/i)).toHaveValue('cohere');
   await expect(page.getByLabel(/spoken language/i)).toHaveValue('ko-KR');
+  await expect(page.getByLabel(/transcript style/i)).toHaveValue('clean');
 });
 
 test('silero vad loads in the browser without falling back', async ({ page }) => {

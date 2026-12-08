@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NEMOTRON_LOCALES } from './nemotron/model';
+import { SPOKEN_LOCALES } from './spoken-language';
 import { WhisperLanguageTracker, whisperLanguage } from './whisper-language';
 
 describe('whisperLanguage', () => {
@@ -26,7 +26,7 @@ describe('whisperLanguage', () => {
   });
 
   it('covers every language the spoken-language select offers', () => {
-    for (const locale of NEMOTRON_LOCALES) {
+    for (const locale of SPOKEN_LOCALES) {
       expect(whisperLanguage(locale.code), locale.code).toBeDefined();
     }
   });
