@@ -1,17 +1,19 @@
 import type { AsrEngine } from '../pipeline.svelte';
 import { WhisperClient, type WhisperClientOptions } from './asr-client';
+import { CohereClient, type CohereClientOptions } from './cohere-client';
+import { cohereLanguage, type CohereTranscriptMode } from './cohere/model';
 import { NemotronClient, type NemotronClientOptions } from './nemotron-client';
 import { DEFAULT_NEMOTRON_CHUNK, type NemotronChunkSetting } from './nemotron/chunk-size';
 import { whisperLanguage } from './whisper-language';
 
-export type AsrEngineKind = 'whisper' | 'nemotron';
+export type AsrEngineKind = 'whisper' | 'nemotron' | 'cohere';
 
 export interface AsrSettings {
   engine: AsrEngineKind;
   /**
    * Spoken language as a locale from the panel's select, or 'auto' to have
    * the engine detect it. Nemotron takes it as its prompt conditioning,
-   * Whisper as its language token (reduced to Whisper's code).
+   * Whisper and Cohere as their language token (reduced to their own code).
    */
   language: string;
   /**
@@ -19,12 +21,19 @@ export interface AsrSettings {
    * the utterance backlog. Ignored by Whisper.
    */
   nemotronChunkMs: NemotronChunkSetting;
+  /**
+   * Cohere Transcribe's transcript mode: 'verbatim' keeps fillers and
+   * repeated words, 'clean' drops them. Ignored by the other engines.
+   */
+  cohereMode: CohereTranscriptMode;
 }
 
 export const DEFAULT_ASR_SETTINGS: AsrSettings = {
   engine: 'whisper',
   language: 'auto',
-  nemotronChunkMs: DEFAULT_NEMOTRON_CHUNK
+  nemotronChunkMs: DEFAULT_NEMOTRON_CHUNK,
+  // The model's default, and the mode its published error rates were measured in.
+  cohereMode: 'verbatim'
 };
 
 /** The Whisper checkpoint the app runs (also what the replay tests fetch). */
@@ -34,6 +43,7 @@ export interface AsrFactoryDeps {
   /** Seams so tests can avoid constructing real Web Workers. */
   createWhisper?: (options: WhisperClientOptions) => AsrEngine;
   createNemotron?: (options: NemotronClientOptions) => AsrEngine;
+  createCohere?: (options: CohereClientOptions) => AsrEngine;
 }
 
 /** Build the ASR engine for the current settings (the translate/factory pattern). */
@@ -47,6 +57,10 @@ export function createAsrEngine(settings: AsrSettings, deps: AsrFactoryDeps = {}
       const language = settings.language === 'auto' ? undefined : settings.language;
       const create = deps.createNemotron ?? ((options) => new NemotronClient(options));
       return create({ language, chunkMs: settings.nemotronChunkMs });
+    }
+    case 'cohere': {
+      const create = deps.createCohere ?? ((options) => new CohereClient(options));
+      return create({ language: cohereLanguage(settings.language), mode: settings.cohereMode });
     }
   }
 }

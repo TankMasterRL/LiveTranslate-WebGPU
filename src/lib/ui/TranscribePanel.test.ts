@@ -20,6 +20,7 @@ const baseProps = {
   asrEngine: 'whisper' as const,
   asrLanguage: 'auto',
   asrChunkMs: 'auto' as const,
+  asrCohereMode: 'verbatim' as const,
   onStart: () => {},
   onStop: () => {}
 };
@@ -32,14 +33,14 @@ describe('TranscribePanel', () => {
     expect(options).toEqual(['energy', 'silero']);
   });
 
-  it('offers Whisper and Nemotron recognition models', () => {
+  it('offers Whisper, Nemotron and Cohere Transcribe recognition models', () => {
     render(TranscribePanel, { props: { ...baseProps } });
     const select = screen.getByLabelText(/recognition model/i);
     const options = Array.from(select.querySelectorAll('option')).map((o) => o.value);
-    expect(options).toEqual(['whisper', 'nemotron']);
+    expect(options).toEqual(['whisper', 'nemotron', 'cohere']);
   });
 
-  it.each(['whisper', 'nemotron'] as const)(
+  it.each(['whisper', 'nemotron', 'cohere'] as const)(
     'offers the spoken-language select for %s, auto-detect first',
     (asrEngine) => {
       render(TranscribePanel, { props: { ...baseProps, asrEngine } });
@@ -50,6 +51,69 @@ describe('TranscribePanel', () => {
       expect(options.length).toBeGreaterThan(30);
     }
   );
+
+  it("offers Greek, one of Cohere Transcribe's languages", () => {
+    render(TranscribePanel, { props: { ...baseProps } });
+    expect(screen.getByRole('option', { name: /greek/i })).toBeInTheDocument();
+  });
+
+  it('disables the spoken languages Cohere Transcribe has no token for while it is active', () => {
+    render(TranscribePanel, { props: { ...baseProps, asrEngine: 'cohere' as const } });
+    const option = (name: RegExp) => screen.getByRole('option', { name }) as HTMLOptionElement;
+    expect(option(/^korean/i).disabled).toBe(false);
+    expect(option(/^greek/i).disabled).toBe(false);
+    expect(option(/auto-detect/i).disabled).toBe(false);
+    expect(option(/^turkish/i).disabled).toBe(true);
+    expect(option(/^hindi/i).disabled).toBe(true);
+  });
+
+  it('leaves every spoken language enabled for the other engines', () => {
+    render(TranscribePanel, { props: { ...baseProps } });
+    const select = screen.getByLabelText(/spoken language/i);
+    const disabled = Array.from(select.querySelectorAll('option')).filter((o) => o.disabled);
+    expect(disabled).toEqual([]);
+  });
+
+  it('says Cohere will detect the language when the chosen one is not among its 14', () => {
+    render(TranscribePanel, {
+      props: { ...baseProps, asrEngine: 'cohere' as const, asrLanguage: 'tr-TR' }
+    });
+    expect(screen.getByText(/cohere transcribe does not know turkish/i)).toBeInTheDocument();
+  });
+
+  it('offers the transcript style only for Cohere, verbatim first', () => {
+    const { unmount } = render(TranscribePanel, { props: { ...baseProps } });
+    expect(screen.queryByLabelText(/transcript style/i)).toBeNull();
+    unmount();
+
+    render(TranscribePanel, { props: { ...baseProps, asrEngine: 'cohere' as const } });
+    const select = screen.getByLabelText(/transcript style/i);
+    const options = Array.from(select.querySelectorAll('option')).map((o) => o.value);
+    expect(options).toEqual(['verbatim', 'clean']);
+  });
+
+  it('locks the transcript style while a session is running', () => {
+    const pipeline = { status: 'listening', level: 0, progress: 0 };
+    render(TranscribePanel, {
+      props: {
+        ...baseProps,
+        asrEngine: 'cohere' as const,
+        pipeline: pipeline as unknown as TranscriptionPipeline
+      }
+    });
+    expect(screen.getByLabelText(/transcript style/i)).toBeDisabled();
+  });
+
+  it('warns that Cohere falls behind live speech on the WASM fallback', () => {
+    render(TranscribePanel, {
+      props: {
+        ...baseProps,
+        asrEngine: 'cohere' as const,
+        webgpu: { supported: false, reason: 'no adapter' }
+      }
+    });
+    expect(screen.getByText(/slower than real time/i)).toBeInTheDocument();
+  });
 
   it('hides the streaming-chunk select while Whisper is active', () => {
     render(TranscribePanel, { props: { ...baseProps } });

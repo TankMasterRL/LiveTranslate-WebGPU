@@ -19,13 +19,13 @@ It overlays live subtitles on top of embedded **YouTube** videos — the same
 
 The original desktop pipeline is reproduced with browser primitives:
 
-| LiveTranslate (desktop)         | This port (browser)                                                               |
-| ------------------------------- | --------------------------------------------------------------------------------- |
-| WASAPI loopback (system audio)  | `getDisplayMedia` tab/system audio · or microphone                                |
-| Silero VAD                      | **Silero v5** (ONNX, hub-downloaded) or energy VAD (`src/lib/audio/`)             |
-| faster-whisper ASR              | Whisper _or_ Nemotron 3.5 streaming on **WebGPU** in a Web Worker (`src/lib/asr`) |
-| OpenAI-compatible LLM translate | local **WebGPU** model (opus-mt / NLLB-200) _or_ OpenAI-compatible API            |
-| PyQt transparent overlay        | positioned Svelte overlay on the YouTube embed                                    |
+| LiveTranslate (desktop)         | This port (browser)                                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| WASAPI loopback (system audio)  | `getDisplayMedia` tab/system audio · or microphone                                                     |
+| Silero VAD                      | **Silero v5** (ONNX, hub-downloaded) or energy VAD (`src/lib/audio/`)                                  |
+| faster-whisper ASR              | Whisper, Nemotron 3.5 streaming _or_ Cohere Transcribe 2 on **WebGPU** in a Web Worker (`src/lib/asr`) |
+| OpenAI-compatible LLM translate | local **WebGPU** model (opus-mt / NLLB-200) _or_ OpenAI-compatible API                                 |
+| PyQt transparent overlay        | positioned Svelte overlay on the YouTube embed                                                         |
 
 ```
 capture → frames → VAD → speech chunker → ASR (WebGPU worker) → [translate] → subtitle track → overlay
@@ -46,7 +46,7 @@ overlay is a sibling element positioned over the player; timing comes from the
   The UI shows which backend is active.
   The Nemotron engine additionally needs WebAssembly JSPI (Chrome/Edge 137+).
 - First run downloads the model weights from Hugging Face — Whisper (or
-  Nemotron if selected), plus the Silero VAD and translation models if you
+  Nemotron / Cohere Transcribe if selected), plus the Silero VAD and translation models if you
   enable them. No model files ship with the app: everything lands in the
   browser's model cache (Cache Storage API), so repeat loads skip the network
   entirely.
@@ -57,7 +57,7 @@ overlay is a sibling element positioned over the player; timing comes from the
   `https://user.github.io/repo-name/`); asset and model URLs are prefixed
   automatically.
 - `VITE_MODEL_HOST=https://hf-mirror.example bun run build` — fetch the
-  Whisper, translation, and Silero VAD weights from a Hugging Face-compatible
+  recognition, translation, and Silero VAD weights from a Hugging Face-compatible
   mirror or self-hosted server (must serve the hub's
   `/{model}/resolve/{revision}/…` layout) instead of huggingface.co.
 
@@ -79,8 +79,9 @@ The whole test suite — `svelte-check`, the Vitest unit/component tests
 (including the real-model Silero ONNX integration test), and the Playwright
 e2e suite — is packaged into a container (`Dockerfile.test`, based on the
 official Playwright image pinned to the `@playwright/test` version in the
-lockfile). The image downloads the Silero model and the q8 weights of Whisper
-and the Korean→English translation model into `.model-cache/` at build time,
+lockfile). The image downloads the Silero model, the q8 weights of Whisper
+and the Korean→English translation model, and Cohere Transcribe's 4-bit export
+into `.model-cache/` at build time,
 since no model files are stored in the repo; the Korean speech clips of the
 [recording replay](#replaying-a-recording) come with the checkout through Git
 LFS (`git lfs pull`):
@@ -93,8 +94,9 @@ CI (`.github/workflows/ci.yml`) builds and runs this same container on every
 PR commit and on pushes to the mainline, so the test environment is identical
 locally and in CI. Runners have no GPU, so what CI exercises for real is the
 WASM fallback: Whisper's q8 weights load in headless Chromium, and on Node's CPU
-runtime the replay recording is transcribed and translated into English.
-Whisper and translation on WebGPU remain manual verification (see above).
+runtime the replay recording is transcribed and translated into English, and
+Cohere Transcribe transcribes the Korean clips. Recognition and translation on
+WebGPU remain manual verification (see above).
 
 ## Getting started
 
@@ -119,7 +121,7 @@ settings persist across visits via localStorage.
 
 ## Speech recognition
 
-Two engines in the **Live transcription** panel's _Recognition model_ select:
+Three engines in the **Live transcription** panel's _Recognition model_ select:
 
 - **Whisper base** (default, ~150 MB) — OpenAI Whisper via
   [transformers.js](https://huggingface.co/docs/transformers.js), multilingual.
@@ -139,8 +141,29 @@ Two engines in the **Live transcription** panel's _Recognition model_ select:
   through the model's streaming interface with carried encoder caches and
   decoded greedily.
   All six model files are integrity-pinned by SHA-256, like the Silero VAD.
+- **Cohere Transcribe 2 Nano** (~480 MB) — Cohere's
+  [cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
+  (450M parameters, Apache 2.0; the 4-bit ONNX export from
+  [melser](https://huggingface.co/melser/cohere-transcribe-2.0-nano-onnx)), an
+  encoder-decoder model for 14 languages — Arabic, Chinese, Dutch, English,
+  French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish
+  and Vietnamese — with punctuation and capitalization. transformers.js doesn't
+  support it either, so the worker computes the log-mel features itself and
+  drives the export's three graphs (encoder, cross-attention cache, decoder)
+  on onnxruntime-web, decoding greedily one token per decoder call. On WebGPU
+  the attention caches stay in GPU buffers between calls and only the logits
+  are read back. The _Transcript style_ select picks the model's two modes:
+  _Verbatim_ (as spoken, fillers included) or _Clean_ (no
+  fillers). On the WASM fallback it runs slower than real time — the 4-bit
+  decoder costs about 0.2 s a token — so the panel warns that subtitles will
+  fall behind; it is meant for WebGPU. Its eight files are integrity-pinned by
+  SHA-256.
 
-The _Spoken language_ select applies to both engines. Nemotron is conditioned
+The _Spoken language_ select applies to all three engines. Cohere Transcribe
+knows its 14 languages; any other choice is disabled while it is selected, and
+on _Auto-detect_ it identifies the language itself — less reliably on
+utterances of under about four seconds, so choose the language when you know
+it. Nemotron is conditioned
 on the chosen locale through its prompt dictionary, and on _Auto-detect_
 identifies the language itself. Whisper cannot decode without a language (left
 alone, transformers.js decodes everything as English), so on _Auto-detect_ the
@@ -227,6 +250,8 @@ bun run fetch:whisper # Whisper's q8 weights (~77 MB): real recognition in the r
                       # and the e2e test of the WASM fallback
 bun run fetch:translation # the Korean→English model (~120 MB): real translation
                       # in the replay
+bun run fetch:cohere  # Cohere Transcribe 2 Nano (~480 MB): its real-model test
+                      # on the Korean clips, and REPLAY_ENGINE=cohere
 bun run test          # Vitest unit + component tests (not `bun test`)
 bun run test:e2e      # Playwright (YouTube API stubbed — no network)
 bun run check         # svelte-check
@@ -246,8 +271,9 @@ replay harness (`src/lib/replay/`) plays a recording through the real pipeline
 simulated media clock, and reports what became of the speech: how much of it
 reached the recognizer, how well it was recognized, how old each line was when
 it was committed, and how long the overlay actually showed it. Whisper runs on
-Node's CPU runtime with the same model and decode call as the browser worker,
-so none of this needs a GPU.
+Node's CPU runtime with the same model and decode call as the browser worker
+(and Cohere Transcribe, with `REPLAY_ENGINE=cohere`, with the worker's own
+engine on onnxruntime-web's WASM backend), so none of this needs a GPU.
 
 `bun run test` includes a replay of a 62-second Korean recording: four
 [FLEURS](https://huggingface.co/datasets/google/fleurs) clips (CC BY 4.0) with
@@ -271,6 +297,7 @@ REPLAY_AUDIO=clip.wav REPLAY_LANGUAGE=ko-KR bun run replay
 | ------------------ | ------------------------------------------------------------------------------- |
 | `REPLAY_AUDIO`     | The recording (WAV, any sample rate, mono or stereo).                           |
 | `REPLAY_VAD`       | `energy` (default, as in the app) or `silero`.                                  |
+| `REPLAY_ENGINE`    | `whisper` (default, as in the app) or `cohere` (needs `fetch:cohere`).          |
 | `REPLAY_LANGUAGE`  | The panel's _Spoken language_, e.g. `ko-KR`. Unset is the default, auto-detect. |
 | `REPLAY_REFERENCE` | Text file with what is actually said, to get a character error rate.            |
 | `REPLAY_ASR_RTF`   | Model a slower device: seconds of recognition per second of audio (default 0).  |
@@ -310,7 +337,9 @@ src/lib/
   asr/        WebGPU detection, transcript cleanup, segment→cue alignment,
               shared worker protocol client, Whisper worker + client,
               Nemotron 3.5 streaming worker + client (nemotron/: log-mel
-              features, cache-aware RNN-T engine, tokenizer, ort sessions)
+              features, cache-aware RNN-T engine, tokenizer, ort sessions),
+              Cohere Transcribe worker + client (cohere/: log-mel features,
+              greedy decoder loop, tokenizer, ort sessions)
   translate/  Translator seam: language/model selection, WebGPU translation
               worker + client, OpenAI-compatible adapter, settings factory
   youtube/    IFrame Player API wrapper, URL parsing, embed component

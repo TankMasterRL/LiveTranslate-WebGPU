@@ -19,6 +19,10 @@ describe('createAsrEngine', () => {
     expect(DEFAULT_ASR_SETTINGS.nemotronChunkMs).toBe('auto');
   });
 
+  it('defaults Cohere to verbatim transcripts, the mode its benchmarks ran in', () => {
+    expect(DEFAULT_ASR_SETTINGS.cohereMode).toBe('verbatim');
+  });
+
   it('builds Whisper via the injected seam', () => {
     const engine = fakeEngine();
     const createWhisper = vi.fn(() => engine);
@@ -60,5 +64,24 @@ describe('createAsrEngine', () => {
     const createNemotron = vi.fn(() => fakeEngine());
     createAsrEngine(settings({ engine: 'nemotron', language: 'auto' }), { createNemotron });
     expect(createNemotron).toHaveBeenCalledWith({ language: undefined, chunkMs: 'auto' });
+  });
+
+  it("builds Cohere with the spoken language as the model's code and the transcript mode", () => {
+    const engine = fakeEngine();
+    const createCohere = vi.fn(() => engine);
+    const built = createAsrEngine(
+      settings({ engine: 'cohere', language: 'ko-KR', cohereMode: 'clean' }),
+      { createCohere }
+    );
+    expect(built).toBe(engine);
+    expect(createCohere).toHaveBeenCalledWith({ language: 'ko', mode: 'clean' });
+  });
+
+  it('leaves auto and languages Cohere lacks to its detection', () => {
+    const createCohere = vi.fn(() => fakeEngine());
+    createAsrEngine(settings({ engine: 'cohere', language: 'auto' }), { createCohere });
+    createAsrEngine(settings({ engine: 'cohere', language: 'tr-TR' }), { createCohere });
+    expect(createCohere).toHaveBeenNthCalledWith(1, { language: undefined, mode: 'verbatim' });
+    expect(createCohere).toHaveBeenNthCalledWith(2, { language: undefined, mode: 'verbatim' });
   });
 });

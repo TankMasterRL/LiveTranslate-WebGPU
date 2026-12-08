@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { COHERE_FILES, COHERE_MODEL_ID } from '../asr/cohere/model';
 import { WHISPER_MODEL } from '../asr/factory';
 import { downmixToMono } from '../audio/resample';
 import { ENERGY_VAD_OPTIONS, SILERO_VAD_OPTIONS } from '../audio/tuning';
@@ -32,6 +33,11 @@ export const haveWhisper = existsSync(
   join(HUB_ROOT, WHISPER_MODEL, 'onnx/decoder_model_merged_quantized.onnx')
 );
 
+/** `bun run fetch:cohere` has run. */
+export const haveCohere = COHERE_FILES.every((file) =>
+  existsSync(join(HUB_ROOT, COHERE_MODEL_ID, file.name))
+);
+
 /** `bun run fetch:translation` has run. */
 export const haveTranslation = existsSync(
   join(HUB_ROOT, englishModelFor('ko'), 'onnx/decoder_model_merged_quantized.onnx')
@@ -60,6 +66,16 @@ export async function createVad(
 export async function createWhisper(language?: string): Promise<AsrEngine> {
   const { createNodeWhisper } = await import('./whisper-node');
   return createNodeWhisper({ modelRoot: HUB_ROOT, language });
+}
+
+/**
+ * The app's Cohere Transcribe on the fetched export (WASM, so slower than real
+ * time). `language` is the model's code (see cohereLanguage); undefined is
+ * detection, as for the app's auto-detect.
+ */
+export async function createCohere(language?: string): Promise<AsrEngine> {
+  const { createNodeCohere } = await import('./cohere-node');
+  return createNodeCohere({ modelRoot: HUB_ROOT, language });
 }
 
 /**
