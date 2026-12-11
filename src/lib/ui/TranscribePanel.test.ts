@@ -33,14 +33,41 @@ describe('TranscribePanel', () => {
     expect(options).toEqual(['energy', 'silero']);
   });
 
-  it('offers Whisper, Nemotron and Cohere Transcribe recognition models', () => {
+  it('offers Whisper, Nemotron and both exports of Cohere Transcribe', () => {
     render(TranscribePanel, { props: { ...baseProps } });
     const select = screen.getByLabelText(/recognition model/i);
     const options = Array.from(select.querySelectorAll('option')).map((o) => o.value);
-    expect(options).toEqual(['whisper', 'nemotron', 'cohere']);
+    expect(options).toEqual(['whisper', 'nemotron', 'cohere', 'cohere-webgpu']);
   });
 
-  it.each(['whisper', 'nemotron', 'cohere'] as const)(
+  it("offers Cohere's WebGPU export only where WebGPU works", () => {
+    const option = () =>
+      screen.getByRole('option', { name: /cohere.*webgpu/i }) as HTMLOptionElement;
+    const { unmount } = render(TranscribePanel, { props: { ...baseProps } });
+    expect(option().disabled).toBe(false);
+    unmount();
+
+    render(TranscribePanel, {
+      props: { ...baseProps, webgpu: { supported: false, reason: 'no adapter' } }
+    });
+    expect(option().disabled).toBe(true);
+    // The other export still runs on the WASM fallback.
+    const other = screen.getByRole('option', { name: /^cohere transcribe 2 nano \(/i });
+    expect((other as HTMLOptionElement).disabled).toBe(false);
+  });
+
+  it('leaves the WebGPU export enabled until WebGPU detection has run', () => {
+    render(TranscribePanel, { props: { ...baseProps, webgpu: null } });
+    const option = screen.getByRole('option', { name: /cohere.*webgpu/i }) as HTMLOptionElement;
+    expect(option.disabled).toBe(false);
+  });
+
+  it('says what sets the WebGPU export apart while it is chosen', () => {
+    render(TranscribePanel, { props: { ...baseProps, asrEngine: 'cohere-webgpu' as const } });
+    expect(screen.getByText(/runs only on webgpu/i)).toBeInTheDocument();
+  });
+
+  it.each(['whisper', 'nemotron', 'cohere', 'cohere-webgpu'] as const)(
     'offers the spoken-language select for %s, auto-detect first',
     (asrEngine) => {
       render(TranscribePanel, { props: { ...baseProps, asrEngine } });
@@ -57,15 +84,18 @@ describe('TranscribePanel', () => {
     expect(screen.getByRole('option', { name: /greek/i })).toBeInTheDocument();
   });
 
-  it('disables the spoken languages Cohere Transcribe has no token for while it is active', () => {
-    render(TranscribePanel, { props: { ...baseProps, asrEngine: 'cohere' as const } });
-    const option = (name: RegExp) => screen.getByRole('option', { name }) as HTMLOptionElement;
-    expect(option(/^korean/i).disabled).toBe(false);
-    expect(option(/^greek/i).disabled).toBe(false);
-    expect(option(/auto-detect/i).disabled).toBe(false);
-    expect(option(/^turkish/i).disabled).toBe(true);
-    expect(option(/^hindi/i).disabled).toBe(true);
-  });
+  it.each(['cohere', 'cohere-webgpu'] as const)(
+    'disables the spoken languages Cohere Transcribe has no token for while %s is active',
+    (asrEngine) => {
+      render(TranscribePanel, { props: { ...baseProps, asrEngine } });
+      const option = (name: RegExp) => screen.getByRole('option', { name }) as HTMLOptionElement;
+      expect(option(/^korean/i).disabled).toBe(false);
+      expect(option(/^greek/i).disabled).toBe(false);
+      expect(option(/auto-detect/i).disabled).toBe(false);
+      expect(option(/^turkish/i).disabled).toBe(true);
+      expect(option(/^hindi/i).disabled).toBe(true);
+    }
+  );
 
   it('leaves every spoken language enabled for the other engines', () => {
     render(TranscribePanel, { props: { ...baseProps } });
@@ -86,10 +116,13 @@ describe('TranscribePanel', () => {
     expect(screen.queryByLabelText(/transcript style/i)).toBeNull();
     unmount();
 
-    render(TranscribePanel, { props: { ...baseProps, asrEngine: 'cohere' as const } });
-    const select = screen.getByLabelText(/transcript style/i);
-    const options = Array.from(select.querySelectorAll('option')).map((o) => o.value);
-    expect(options).toEqual(['verbatim', 'clean']);
+    for (const asrEngine of ['cohere', 'cohere-webgpu'] as const) {
+      const { unmount } = render(TranscribePanel, { props: { ...baseProps, asrEngine } });
+      const select = screen.getByLabelText(/transcript style/i);
+      const options = Array.from(select.querySelectorAll('option')).map((o) => o.value);
+      expect(options).toEqual(['verbatim', 'clean']);
+      unmount();
+    }
   });
 
   it('locks the transcript style while a session is running', () => {

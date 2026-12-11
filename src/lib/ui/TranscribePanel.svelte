@@ -2,12 +2,17 @@
   import type { CaptureKind } from '$lib/audio/source';
   import type { VadEngineKind } from '$lib/audio/vad';
   import { cohereLanguage, type CohereTranscriptMode } from '$lib/asr/cohere/model';
-  import type { AsrEngineKind } from '$lib/asr/factory';
+  import { isCohereEngine, type AsrEngineKind } from '$lib/asr/factory';
   import { NEMOTRON_CHUNK_SETTINGS, type NemotronChunkSetting } from '$lib/asr/nemotron/chunk-size';
   import { NEMOTRON_NATIVE_CHUNK } from '$lib/asr/nemotron/model';
   import { SPOKEN_LOCALES } from '$lib/asr/spoken-language';
   import type { WebGPUSupport } from '$lib/asr/webgpu';
-  import { nemotronSupport, WEBGPU_COMPAT_NOTICE, type BrowserCompat } from '$lib/compat';
+  import {
+    cohereWebGpuAvailable,
+    nemotronSupport,
+    WEBGPU_COMPAT_NOTICE,
+    type BrowserCompat
+  } from '$lib/compat';
   import type { TranscriptionPipeline } from '$lib/pipeline.svelte';
 
   interface Props {
@@ -56,9 +61,9 @@
     compat ? nemotronSupport(compat, webgpu) : { supported: true, notice: null }
   );
 
-  // Cohere Transcribe has prompt tokens for 14 languages; any other choice
-  // falls back to its detection, which can only answer one of those 14.
-  const cohere = $derived(asrEngine === 'cohere');
+  // Cohere Transcribe (either export) has prompt tokens for 14 languages; any
+  // other choice falls back to its detection, which can only answer one of those 14.
+  const cohere = $derived(isCohereEngine(asrEngine));
   const cohereLacks = (code: string) => code !== 'auto' && !cohereLanguage(code);
   const unsupportedLanguage = $derived(
     cohere && cohereLacks(asrLanguage)
@@ -109,6 +114,9 @@
           Nemotron 3.5 streaming (~790 MB)
         </option>
         <option value="cohere">Cohere Transcribe 2 Nano (~480 MB)</option>
+        <option value="cohere-webgpu" disabled={!cohereWebGpuAvailable(webgpu)}>
+          Cohere Transcribe 2 Nano, WebGPU (~300 MB)
+        </option>
       </select>
     </label>
 
@@ -162,6 +170,12 @@
     </p>
   {/if}
 
+  {#if asrEngine === 'cohere-webgpu'}
+    <p class="sub">
+      This export of the same model runs only on WebGPU, with a smaller download and less memory
+      than the ~480 MB one.
+    </p>
+  {/if}
   {#if cohere}
     <p class="sub">
       Verbatim keeps fillers and repeated words; clean leaves them out. On auto-detect, short

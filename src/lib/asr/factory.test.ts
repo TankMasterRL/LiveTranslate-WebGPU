@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AsrEngine } from '../pipeline.svelte';
-import { createAsrEngine, DEFAULT_ASR_SETTINGS, type AsrSettings } from './factory';
+import { createAsrEngine, DEFAULT_ASR_SETTINGS, isCohereEngine, type AsrSettings } from './factory';
 
 const fakeEngine = (): AsrEngine => ({
   load: async () => {},
@@ -83,5 +83,35 @@ describe('createAsrEngine', () => {
     createAsrEngine(settings({ engine: 'cohere', language: 'tr-TR' }), { createCohere });
     expect(createCohere).toHaveBeenNthCalledWith(1, { language: undefined, mode: 'verbatim' });
     expect(createCohere).toHaveBeenNthCalledWith(2, { language: undefined, mode: 'verbatim' });
+  });
+});
+
+describe('createAsrEngine for the WebGPU export of Cohere Transcribe', () => {
+  it('builds it via its own seam, with the same language and transcript mode', () => {
+    const engine = fakeEngine();
+    const createCohere = vi.fn(() => fakeEngine());
+    const createCohereWebGpu = vi.fn(() => engine);
+    const built = createAsrEngine(
+      settings({ engine: 'cohere-webgpu', language: 'ko-KR', cohereMode: 'clean' }),
+      { createCohere, createCohereWebGpu }
+    );
+    expect(built).toBe(engine);
+    expect(createCohereWebGpu).toHaveBeenCalledWith({ language: 'ko', mode: 'clean' });
+    expect(createCohere).not.toHaveBeenCalled();
+  });
+
+  it('leaves auto to its detection', () => {
+    const createCohereWebGpu = vi.fn(() => fakeEngine());
+    createAsrEngine(settings({ engine: 'cohere-webgpu' }), { createCohereWebGpu });
+    expect(createCohereWebGpu).toHaveBeenCalledWith({ language: undefined, mode: 'verbatim' });
+  });
+});
+
+describe('isCohereEngine', () => {
+  it('is true for both exports of Cohere Transcribe, and only for them', () => {
+    expect(isCohereEngine('cohere')).toBe(true);
+    expect(isCohereEngine('cohere-webgpu')).toBe(true);
+    expect(isCohereEngine('whisper')).toBe(false);
+    expect(isCohereEngine('nemotron')).toBe(false);
   });
 });

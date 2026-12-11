@@ -1,3 +1,4 @@
+import type { AsrEngineKind } from './asr/factory';
 import type { WebGPUSupport } from './asr/webgpu';
 
 /**
@@ -113,6 +114,31 @@ export function nemotronSupport(
       'Integration (Chrome/Edge 137+ or Opera 121+), which this browser lacks. Whisper ' +
       'still works.'
   };
+}
+
+/**
+ * Cohere Transcribe's WebGPU export runs only on WebGPU (its worker refuses
+ * the WASM backend). Until WebGPU detection resolves (null) nothing is
+ * blocked; where WebGPU is missing, the panel's badge already says so.
+ */
+export function cohereWebGpuAvailable(webgpu: WebGPUSupport | null): boolean {
+  return webgpu?.supported !== false;
+}
+
+/**
+ * The recognition engine to restore from persisted settings: one this
+ * browser can't run gives way to the closest one that runs — Whisper for
+ * Nemotron, and for Cohere's WebGPU export the same model's other export,
+ * which keeps the language and transcript style and runs on WASM.
+ */
+export function runnableAsrEngine(
+  engine: AsrEngineKind,
+  compat: BrowserCompat,
+  webgpu: WebGPUSupport | null
+): AsrEngineKind {
+  if (engine === 'nemotron' && !nemotronSupport(compat, webgpu).supported) return 'whisper';
+  if (engine === 'cohere-webgpu' && !cohereWebGpuAvailable(webgpu)) return 'cohere';
+  return engine;
 }
 
 export const WEBGPU_COMPAT_NOTICE =

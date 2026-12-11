@@ -25,3 +25,18 @@ export class CohereClient extends AsrWorkerClient {
     });
   }
 }
+
+/**
+ * The same, for the model's WebGPU-only export (cohere/webgpu-model.ts),
+ * whose worker refuses the WASM backend: the panel offers it only where
+ * WebGPU works.
+ */
+export class CohereWebGpuClient extends AsrWorkerClient {
+  constructor(options: CohereClientOptions = {}) {
+    super({
+      createWorker: () =>
+        new Worker(new URL('./cohere-webgpu-worker.ts', import.meta.url), { type: 'module' }),
+      transcribeExtras: { language: options.language, mode: options.mode }
+    });
+  }
+}

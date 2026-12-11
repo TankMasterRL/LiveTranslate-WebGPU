@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { detectBrowserCompat, nemotronSupport, type BrowserCompat } from './compat';
+import {
+  cohereWebGpuAvailable,
+  detectBrowserCompat,
+  nemotronSupport,
+  runnableAsrEngine,
+  type BrowserCompat
+} from './compat';
 
 const fullEnv = () => ({
   mediaDevices: { getDisplayMedia: () => Promise.resolve() },
@@ -81,5 +87,38 @@ describe('nemotronSupport', () => {
   it('does not block before WebGPU detection resolves', () => {
     const compat = detectBrowserCompat({ ...fullEnv(), wasm: {} });
     expect(nemotronSupport(compat, null)).toEqual({ supported: true, notice: null });
+  });
+});
+
+describe('cohereWebGpuAvailable', () => {
+  it('offers the WebGPU export of Cohere Transcribe only where WebGPU works', () => {
+    expect(cohereWebGpuAvailable({ supported: true })).toBe(true);
+    expect(cohereWebGpuAvailable({ supported: false, reason: 'no adapter' })).toBe(false);
+  });
+
+  it('does not block before WebGPU detection resolves', () => {
+    expect(cohereWebGpuAvailable(null)).toBe(true);
+  });
+});
+
+describe('runnableAsrEngine', () => {
+  const noJspi = () => detectBrowserCompat({ ...fullEnv(), wasm: {} });
+  const noWebGpu = { supported: false, reason: 'no adapter' };
+
+  it('keeps an engine the browser can run', () => {
+    for (const engine of ['whisper', 'nemotron', 'cohere', 'cohere-webgpu'] as const) {
+      expect(runnableAsrEngine(engine, supportedCompat(), { supported: true })).toBe(engine);
+    }
+    expect(runnableAsrEngine('cohere', supportedCompat(), noWebGpu)).toBe('cohere');
+  });
+
+  it('turns Nemotron that cannot run on WebGPU into Whisper', () => {
+    expect(runnableAsrEngine('nemotron', noJspi(), { supported: true })).toBe('whisper');
+    expect(runnableAsrEngine('nemotron', noJspi(), noWebGpu)).toBe('nemotron');
+  });
+
+  it("turns Cohere's WebGPU export into its other export without WebGPU", () => {
+    // Same model, language and transcript style; the other export runs on WASM.
+    expect(runnableAsrEngine('cohere-webgpu', supportedCompat(), noWebGpu)).toBe('cohere');
   });
 });

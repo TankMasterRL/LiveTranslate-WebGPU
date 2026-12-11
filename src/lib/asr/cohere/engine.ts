@@ -15,6 +15,12 @@ import type { CohereTokenizer } from './tokenizer';
 export interface CohereDecoding {
   /** Feed the next token; returns the logits over the vocabulary for the one after. */
   step(token: number): Promise<Float32Array>;
+  /**
+   * Feed several tokens in one decoder call, where the export's decoder takes
+   * them (webgpu-session.ts); returns the logits after the last. Without it
+   * the prompt is fed a token per step.
+   */
+  prefill?(tokens: readonly number[]): Promise<Float32Array>;
   /** Release the utterance's caches (GPU buffers on WebGPU). */
   dispose(): void;
 }
@@ -82,10 +88,10 @@ export class CohereEngine {
     const decoding = await this.#sessions.encode(features);
     const generated: number[] = [];
     try {
-      // The decoder takes one token per call, the prompt's included; the
-      // logits after its last token predict the first word.
+      // The logits after the prompt's last token predict the first word.
       let logits: Float32Array = new Float32Array(0);
-      for (const token of prompt) logits = await decoding.step(token);
+      if (decoding.prefill) logits = await decoding.prefill(prompt);
+      else for (const token of prompt) logits = await decoding.step(token);
       while (generated.length < budget) {
         const next = argmax(logits);
         if (next === this.#tokenizer.eosId) break;

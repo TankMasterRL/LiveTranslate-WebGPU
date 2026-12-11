@@ -81,6 +81,8 @@ test('transcription panel offers whisper, nemotron and cohere recognition models
   await model.selectOption('cohere');
   await expect(language).toHaveValue('ko-KR');
   await expect(style).toHaveValue('verbatim');
+  // Its WebGPU-only export is a separate option (disabled without WebGPU).
+  await expect(model.locator('option[value="cohere-webgpu"]')).toHaveCount(1);
   await style.selectOption('clean');
 
   // The choices persist like the other capture settings. (The panel only

@@ -41,6 +41,12 @@ RUN node scripts/fetch-translation.mjs
 COPY scripts/fetch-cohere.mjs scripts/
 RUN node scripts/fetch-cohere.mjs
 
+# The graphs of its WebGPU export (~293MB, fp32 encoder + decoder), its own
+# layer: the app runs them on WebGPU only, but on Node's CPU runtime the same
+# sessions check their wiring against the real model.
+COPY scripts/fetch-cohere-webgpu.mjs scripts/
+RUN node scripts/fetch-cohere-webgpu.mjs
+
 # The replay's speech clips (tests/fixtures/speech/, Git LFS) arrive with COPY
 # below — the build context must be an LFS checkout, or the replay skips itself.
 COPY . .

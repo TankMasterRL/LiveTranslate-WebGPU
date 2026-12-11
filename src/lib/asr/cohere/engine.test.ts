@@ -71,6 +71,28 @@ describe('CohereEngine', () => {
     expect(result.text).toBe('t7 t8 t9');
   });
 
+  it('feeds the prompt in one call when the decoding can prefill', async () => {
+    const { sessions, fed } = fakeSessions([7, 8]);
+    const prefilled: number[][] = [];
+    const encode = sessions.encode.bind(sessions);
+    sessions.encode = async (input) => {
+      const decoding = await encode(input);
+      return {
+        ...decoding,
+        async prefill(tokens) {
+          prefilled.push([...tokens]);
+          let logits: Float32Array = new Float32Array(0);
+          for (const token of tokens) logits = await decoding.step(token);
+          return logits;
+        }
+      };
+    };
+    const result = await new CohereEngine(sessions, tokenizer, extractor).transcribe(seconds(2));
+    expect(prefilled).toEqual([PROMPT]);
+    expect(fed).toEqual([...PROMPT, 7, 8]);
+    expect(result.text).toBe('t7 t8');
+  });
+
   it('asks the tokenizer for the language and transcript mode', async () => {
     const { sessions } = fakeSessions([7]);
     await new CohereEngine(sessions, tokenizer, extractor).transcribe(seconds(1), 'ko');

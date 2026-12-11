@@ -10,7 +10,7 @@
   import { EnergyVad, type Vad, type VadEngineKind } from '$lib/audio/vad';
   import { createAsrEngine, DEFAULT_ASR_SETTINGS, type AsrSettings } from '$lib/asr/factory';
   import { detectWebGPU, type WebGPUSupport } from '$lib/asr/webgpu';
-  import { detectBrowserCompat, nemotronSupport, type BrowserCompat } from '$lib/compat';
+  import { detectBrowserCompat, runnableAsrEngine, type BrowserCompat } from '$lib/compat';
   import type { AsrEngine } from '$lib/pipeline.svelte';
   import { TranscriptionPipeline } from '$lib/pipeline.svelte';
   import { loadPersisted, savePersisted } from '$lib/persist';
@@ -90,9 +90,7 @@
     compat = detectBrowserCompat();
     if (!compat.tabCapture.supported && captureKind !== 'microphone') captureKind = 'microphone';
     webgpu = await detectWebGPU();
-    if (asrSettings.engine === 'nemotron' && !nemotronSupport(compat, webgpu).supported) {
-      asrSettings.engine = 'whisper';
-    }
+    asrSettings.engine = runnableAsrEngine(asrSettings.engine, compat, webgpu);
   });
 
   onDestroy(() => {

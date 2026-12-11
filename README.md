@@ -81,7 +81,7 @@ e2e suite — is packaged into a container (`Dockerfile.test`, based on the
 official Playwright image pinned to the `@playwright/test` version in the
 lockfile). The image downloads the Silero model, the q8 weights of Whisper
 and the Korean→English translation model, and Cohere Transcribe's 4-bit export
-into `.model-cache/` at build time,
+and the graphs of its WebGPU export into `.model-cache/` at build time,
 since no model files are stored in the repo; the Korean speech clips of the
 [recording replay](#replaying-a-recording) come with the checkout through Git
 LFS (`git lfs pull`):
@@ -158,9 +158,25 @@ Three engines in the **Live transcription** panel's _Recognition model_ select:
   decoder costs about 0.2 s a token — so the panel warns that subtitles will
   fall behind; it is meant for WebGPU. Its eight files are integrity-pinned by
   SHA-256.
+- **Cohere Transcribe 2 Nano, WebGPU export** (~300 MB) — the same model from a
+  second 4-bit export,
+  [rjwittams'](https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4),
+  offered only where WebGPU works. It has two graphs instead of three (the
+  encoder emits the decoder's cross-attention caches itself) and a fused
+  decoder that takes the whole prompt in one call; the download is smaller and
+  so is the memory it needs, and it transcribed the Korean and English FLEURS
+  test clips as well as the other export. The worker loads onnxruntime-web's
+  native WebGPU build (`onnxruntime-web/webgpu`, which needs no JSPI), since
+  the default build's kernels fail this export's encoder, and picks its fp16
+  encoder where the GPU has `shader-f16` (the fp32 one otherwise, or if the
+  fp16 one fails to load). The export ships no tokenizer, so the other
+  export's pinned tokenizer and mel tables serve it; a `VITE_MODEL_HOST` mirror
+  needs both repos. On the WASM backend its 4-bit kernels run nearly twice as
+  slowly as the other export's, which is why it is WebGPU-only; a browser
+  that loses WebGPU gets the other export instead.
 
-The _Spoken language_ select applies to all three engines. Cohere Transcribe
-knows its 14 languages; any other choice is disabled while it is selected, and
+The _Spoken language_ select applies to every engine. Cohere Transcribe (either
+export) knows its 14 languages; any other choice is disabled while it is selected, and
 on _Auto-detect_ it identifies the language itself — less reliably on
 utterances of under about four seconds, so choose the language when you know
 it. Nemotron is conditioned
@@ -252,6 +268,8 @@ bun run fetch:translation # the Korean→English model (~120 MB): real translati
                       # in the replay
 bun run fetch:cohere  # Cohere Transcribe 2 Nano (~480 MB): its real-model test
                       # on the Korean clips, and REPLAY_ENGINE=cohere
+bun run fetch:cohere-webgpu # its WebGPU export's fp32 encoder and decoder (~293 MB),
+                      # checked on the Korean clips on the CPU (needs fetch:cohere)
 bun run test          # Vitest unit + component tests (not `bun test`)
 bun run test:e2e      # Playwright (YouTube API stubbed — no network)
 bun run check         # svelte-check
@@ -338,8 +356,9 @@ src/lib/
               shared worker protocol client, Whisper worker + client,
               Nemotron 3.5 streaming worker + client (nemotron/: log-mel
               features, cache-aware RNN-T engine, tokenizer, ort sessions),
-              Cohere Transcribe worker + client (cohere/: log-mel features,
-              greedy decoder loop, tokenizer, ort sessions)
+              Cohere Transcribe workers + clients for its two exports
+              (cohere/: log-mel features, greedy decoder loop, tokenizer,
+              ort sessions for each export)
   translate/  Translator seam: language/model selection, WebGPU translation
               worker + client, OpenAI-compatible adapter, settings factory
   youtube/    IFrame Player API wrapper, URL parsing, embed component

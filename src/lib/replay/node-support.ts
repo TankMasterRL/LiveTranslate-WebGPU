@@ -1,6 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { COHERE_FILES, COHERE_MODEL_ID } from '../asr/cohere/model';
+import {
+  COHERE_WEBGPU_DECODER,
+  COHERE_WEBGPU_ENCODERS,
+  COHERE_WEBGPU_MODEL_ID
+} from '../asr/cohere/webgpu-model';
 import { WHISPER_MODEL } from '../asr/factory';
 import { downmixToMono } from '../audio/resample';
 import { ENERGY_VAD_OPTIONS, SILERO_VAD_OPTIONS } from '../audio/tuning';
@@ -36,6 +41,12 @@ export const haveWhisper = existsSync(
 /** `bun run fetch:cohere` has run. */
 export const haveCohere = COHERE_FILES.every((file) =>
   existsSync(join(HUB_ROOT, COHERE_MODEL_ID, file.name))
+);
+
+/** `bun run fetch:cohere-webgpu` has run (its test also needs haveCohere). */
+export const haveCohereWebGpu = [COHERE_WEBGPU_ENCODERS.fp32, COHERE_WEBGPU_DECODER].every(
+  ({ graph, data }) =>
+    [graph, data].every((file) => existsSync(join(HUB_ROOT, COHERE_WEBGPU_MODEL_ID, file.name)))
 );
 
 /** `bun run fetch:translation` has run. */
